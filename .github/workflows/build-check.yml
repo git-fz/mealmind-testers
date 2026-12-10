@@ -45,20 +45,19 @@ jobs:
       - name: Type check (tsc --noEmit)
         # Runs after the APK so a type error never costs us the build. The app repo is
         # private: this public log gets counts, error codes and a fingerprint only, and the
-        # full log is encrypted to the results key. web-tests/ needs @playwright/test, which
-        # is not installed, so its errors are reported but not gated (same as unit.yml).
+        # full log is encrypted to the results key. Every file in the repo is gated, tests and
+        # web-tests included (@playwright/test is a devDependency for exactly that reason).
         working-directory: src
         run: |
           mkdir -p ../results
           if [ ! -d node_modules ]; then npm ci --no-audit --no-fund; fi
           npx --no-install tsc --noEmit > ../results/tsc.log 2>&1 || true
           TOTAL=$(grep -c 'error TS' ../results/tsc.log || true)
-          REAL=$(grep 'error TS' ../results/tsc.log | grep -vc '^web-tests/' || true)
-          echo "error lines: ${TOTAL:-0} total, ${REAL:-0} outside web-tests" | tee -a "$GITHUB_STEP_SUMMARY"
-          grep 'error TS' ../results/tsc.log | grep -v '^web-tests/' | grep -oE 'error TS[0-9]+' | sort | uniq -c | sort -rn | head -20 | tee -a "$GITHUB_STEP_SUMMARY" || true
+          echo "error lines: ${TOTAL:-0}" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep 'error TS' ../results/tsc.log | grep -oE 'error TS[0-9]+' | sort | uniq -c | sort -rn | head -20 | tee -a "$GITHUB_STEP_SUMMARY" || true
           sha256sum ../results/tsc.log | tee -a "$GITHUB_STEP_SUMMARY"
-          if [ "${REAL:-0}" -gt 0 ]; then
-            echo "::error::tsc reports ${REAL} error line(s) in the app source; the full log is the tsc artifact"
+          if [ "${TOTAL:-0}" -gt 0 ]; then
+            echo "::error::tsc reports ${TOTAL} error line(s); the full log is the tsc artifact"
             exit 1
           fi
       - name: Restore the workflow's own scripts
