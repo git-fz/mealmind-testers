@@ -31,6 +31,7 @@ jobs:
               litellm_params:
                 model: gemini/${GEMINI_MODEL_NAME}
                 api_key: os.environ/GEMINI_API_KEY
+                enable_prompt_caching: false
           litellm_settings:
             drop_params: true
           general_settings:

@@ -274,10 +274,11 @@ jobs:
           pip install -q "litellm[proxy]"
           cat > "$RUNNER_TEMP/litellm.yaml" <<CFG
           model_list:
-            - model_name: ${PROXY_MODEL}
+            - model_name: "*"
               litellm_params:
                 model: gemini/${GEMINI_MODEL_NAME}
                 api_key: os.environ/GEMINI_API_KEY
+                enable_prompt_caching: false
           litellm_settings:
             drop_params: true
           general_settings:
