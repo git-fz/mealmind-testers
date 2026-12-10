@@ -351,6 +351,9 @@ jobs:
       - name: Emulator + agent
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         env:
+          # Free-model proxy: Claude Code's prompt-cache blocks make LiteLLM ask
+          # Gemini for a cached context, which the free tier rejects with a 429.
+          DISABLE_PROMPT_CACHING: ${{ inputs.llm_base_url == 'http://127.0.0.1:4000' && '1' || '' }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ (inputs.replay_traces == '' || inputs.repair != '') && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           ANTHROPIC_API_KEY: ${{ (inputs.replay_traces == '' || inputs.repair != '') && secrets.ANTHROPIC_API_KEY || '' }}
           PERSONA: ${{ matrix.persona }}
