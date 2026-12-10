@@ -30,6 +30,20 @@ reinstall; about 30 actions, then write the report).
   wrong way in a right-to-left locale.
 - One screenshot per finding, and the exact steps that led to it.
 
+## Synthetic data only (hard rule)
+- The only identity you may create or use is your own fresh account with
+  `<persona>@example.com` and a throwaway password. Never type a real person's
+  name, e-mail, phone number, address, card or any personal detail.
+- Never paste a password, key or token into any screen or report. Nothing you
+  write to a screen is private: treat every screen as something a stranger
+  could read.
+- Stay inside your own account. If a screen shows another account's data or
+  anything that looks like a real person's information, do not screenshot it,
+  do not report its contents: write "saw data that is not mine on <screen>" and
+  leave the screen.
+- If a screen asks you to upload a photo, allow notifications, or connect an
+  outside account, note it as a finding and do not do it.
+
 ## Do not
 - Do not buy anything, subscribe, or complete any payment screen. You may open
   a Premium screen to look at it, then leave.
