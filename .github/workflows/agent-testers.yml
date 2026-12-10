@@ -262,6 +262,39 @@ jobs:
         run: openssl enc -d -aes-256-cbc -pbkdf2 -in app.apk.enc -out app.apk -pass env:ARTIFACT_PASSPHRASE
       - run: pip install -q pillow && npm install -g --silent @anthropic-ai/claude-code
 
+      # Free models: LiteLLM translates Anthropic Messages to a Gemini model on
+      # this runner. Opt-in: llm_base_url=http://127.0.0.1:4000, model=cheap.
+      - name: Free-model proxy (LiteLLM, local)
+        if: inputs.llm_base_url == 'http://127.0.0.1:4000'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PROXY_MODEL: ${{ inputs.model }}
+          GEMINI_MODEL_NAME: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
+        run: |
+          pip install -q "litellm[proxy]"
+          cat > "$RUNNER_TEMP/litellm.yaml" <<CFG
+          model_list:
+            - model_name: ${PROXY_MODEL}
+              litellm_params:
+                model: gemini/${GEMINI_MODEL_NAME}
+                api_key: os.environ/GEMINI_API_KEY
+          litellm_settings:
+            drop_params: true
+          general_settings:
+            master_key: sk-local-proxy
+          CFG
+          nohup litellm --config "$RUNNER_TEMP/litellm.yaml" --port 4000 --host 127.0.0.1 > "$RUNNER_TEMP/litellm.log" 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:4000/health/liveliness >/dev/null && break; sleep 2; done
+          curl -sf http://127.0.0.1:4000/health/liveliness >/dev/null && echo "proxy up with $GEMINI_MODEL_NAME" || { echo "::error::proxy did not start"; tail -20 "$RUNNER_TEMP/litellm.log"; exit 1; }
+
+      - name: Proxy usage (free-model proxy)
+        if: always() && inputs.llm_base_url == 'http://127.0.0.1:4000'
+        run: |
+          L="$RUNNER_TEMP/litellm.log"
+          echo "requests: $(grep -c 'POST /v1/messages' "$L" 2>/dev/null || echo 0)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "429s: $(grep -c '429' "$L" 2>/dev/null || echo 0)" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -o 'RESOURCE_EXHAUSTED[^"]*' "$L" 2>/dev/null | head -3 | tee -a "$GITHUB_STEP_SUMMARY" || true
+
       # The emulator resolves DNS through the host (-dns-server 127.0.0.1):
       # dnsmasq answers 0.0.0.0 for blocked hosts, iptables drops their real IPs.
       - name: Block analytics and ad hosts
