@@ -1,0 +1,52 @@
+# Throwaway diagnostic: does Claude Code talk to a local LiteLLM proxy that
+# forwards to a Gemini model? No app, no emulator, no cost.
+name: Proxy check
+permissions:
+  contents: read
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: model name handed to Claude Code
+        default: cheap
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 20 }
+      - name: Proxy + one Claude Code turn
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PROXY_MODEL: ${{ inputs.model }}
+          GEMINI_MODEL_NAME: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
+        run: |
+          pip install -q "litellm[proxy]"
+          npm install -g --silent @anthropic-ai/claude-code
+          cat > "$RUNNER_TEMP/litellm.yaml" <<CFG
+          model_list:
+            - model_name: "*"
+              litellm_params:
+                model: gemini/${GEMINI_MODEL_NAME}
+                api_key: os.environ/GEMINI_API_KEY
+          litellm_settings:
+            drop_params: true
+          general_settings:
+            master_key: sk-local-proxy
+          CFG
+          nohup litellm --config "$RUNNER_TEMP/litellm.yaml" --port 4000 --host 127.0.0.1 > "$RUNNER_TEMP/litellm.log" 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:4000/health/liveliness >/dev/null && break; sleep 2; done
+          echo "health: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4000/health/liveliness)"
+          export ANTHROPIC_BASE_URL=http://127.0.0.1:4000 ANTHROPIC_AUTH_TOKEN=sk-local-proxy ANTHROPIC_API_KEY=""
+          export ANTHROPIC_MODEL="$PROXY_MODEL" ANTHROPIC_DEFAULT_OPUS_MODEL="$PROXY_MODEL" ANTHROPIC_DEFAULT_SONNET_MODEL="$PROXY_MODEL" ANTHROPIC_DEFAULT_HAIKU_MODEL="$PROXY_MODEL" CLAUDE_CODE_SUBAGENT_MODEL="$PROXY_MODEL"
+          export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 FORCE_PROMPT_CACHING_5M=1 API_TIMEOUT_MS=120000
+          set +e
+          timeout 180 claude -p "Reply with exactly: ok" --model "$PROXY_MODEL" --output-format json --tools "" < /dev/null > /tmp/out.json 2> /tmp/err.txt
+          echo "claude exit: $?"
+          set -e
+          echo "--- stderr (last 10)"; tail -10 /tmp/err.txt
+          echo "--- stdout (first 400 chars)"; head -c 400 /tmp/out.json; echo
+          echo "--- proxy: POST /v1/messages count"; grep -c 'POST /v1/messages' "$RUNNER_TEMP/litellm.log" || true
+          echo "--- proxy: non-200 or errors (last 12)"; grep -E ' (4|5)[0-9][0-9] |Error|error' "$RUNNER_TEMP/litellm.log" | tail -12 || true
