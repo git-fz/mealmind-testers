@@ -287,14 +287,6 @@ jobs:
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:4000/health/liveliness >/dev/null && break; sleep 2; done
           curl -sf http://127.0.0.1:4000/health/liveliness >/dev/null && echo "proxy up with $GEMINI_MODEL_NAME" || { echo "::error::proxy did not start"; tail -20 "$RUNNER_TEMP/litellm.log"; exit 1; }
 
-      - name: Proxy usage (free-model proxy)
-        if: always() && inputs.llm_base_url == 'http://127.0.0.1:4000'
-        run: |
-          L="$RUNNER_TEMP/litellm.log"
-          echo "requests: $(grep -c 'POST /v1/messages' "$L" 2>/dev/null || echo 0)" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "429s: $(grep -c '429' "$L" 2>/dev/null || echo 0)" | tee -a "$GITHUB_STEP_SUMMARY"
-          grep -o 'RESOURCE_EXHAUSTED[^"]*' "$L" 2>/dev/null | head -3 | tee -a "$GITHUB_STEP_SUMMARY" || true
-
       # The emulator resolves DNS through the host (-dns-server 127.0.0.1):
       # dnsmasq answers 0.0.0.0 for blocked hosts, iptables drops their real IPs.
       - name: Block analytics and ad hosts
@@ -413,6 +405,13 @@ jobs:
         if: always()
         with: { name: "results-${{ matrix.persona }}", path: results.enc/, retention-days: 14 }
 
+      - name: Proxy usage (free-model proxy)
+        if: always() && inputs.llm_base_url == 'http://127.0.0.1:4000'
+        run: |
+          L="$RUNNER_TEMP/litellm.log"
+          echo "requests: $(grep -c 'POST /v1/messages' "$L" 2>/dev/null || echo 0)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "429s: $(grep -c '429' "$L" 2>/dev/null || echo 0)" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -o 'RESOURCE_EXHAUSTED[^"]*' "$L" 2>/dev/null | head -3 | tee -a "$GITHUB_STEP_SUMMARY" || true
   ios:
     needs: [plan, build-ios]
     runs-on: macos-15
