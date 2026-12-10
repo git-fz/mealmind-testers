@@ -29,20 +29,6 @@ jobs:
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4
-      - name: Type check (tsc --noEmit)
-        # The app repo is private, so this public log gets counts, error codes and a
-        # fingerprint only. The full tsc log is encrypted to the results key and uploaded.
-        id: typecheck
-        continue-on-error: true
-        working-directory: src
-        run: |
-          mkdir -p ../results
-          if [ ! -d node_modules ]; then npm ci --no-audit --no-fund; fi
-          npx --no-install tsc --noEmit > ../results/tsc.log 2>&1 && STATUS=0 || STATUS=$?
-          echo "tsc exit $STATUS" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "error lines: $(grep -c 'error TS' ../results/tsc.log || true)" | tee -a "$GITHUB_STEP_SUMMARY"
-          grep -oE 'error TS[0-9]+' ../results/tsc.log | sort | uniq -c | sort -rn | head -20 | tee -a "$GITHUB_STEP_SUMMARY" || true
-          sha256sum ../results/tsc.log | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build APK
         env:
           APP_DIR: src
@@ -56,6 +42,25 @@ jobs:
         if: always()
         run: |
           test -f results/build-android.log && sha256sum results/build-android.log | tee -a "$GITHUB_STEP_SUMMARY" || true
+      - name: Type check (tsc --noEmit)
+        # Runs after the APK so a type error never costs us the build. The app repo is
+        # private: this public log gets counts, error codes and a fingerprint only, and the
+        # full log is encrypted to the results key. web-tests/ needs @playwright/test, which
+        # is not installed, so its errors are reported but not gated (same as unit.yml).
+        working-directory: src
+        run: |
+          mkdir -p ../results
+          if [ ! -d node_modules ]; then npm ci --no-audit --no-fund; fi
+          npx --no-install tsc --noEmit > ../results/tsc.log 2>&1 || true
+          TOTAL=$(grep -c 'error TS' ../results/tsc.log || true)
+          REAL=$(grep 'error TS' ../results/tsc.log | grep -vc '^web-tests/' || true)
+          echo "error lines: ${TOTAL:-0} total, ${REAL:-0} outside web-tests" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep 'error TS' ../results/tsc.log | grep -v '^web-tests/' | grep -oE 'error TS[0-9]+' | sort | uniq -c | sort -rn | head -20 | tee -a "$GITHUB_STEP_SUMMARY" || true
+          sha256sum ../results/tsc.log | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "${REAL:-0}" -gt 0 ]; then
+            echo "::error::tsc reports ${REAL} error line(s) in the app source; the full log is the tsc artifact"
+            exit 1
+          fi
       - name: Restore the workflow's own scripts
         if: always()
         run: git checkout -- scripts results_public.pem
