@@ -55,7 +55,7 @@ jobs:
         run: |
           bash scripts/build/android.sh src_new "$FRAMEWORK" || { echo "::error::new build failed (encrypted log)"; exit 1; }
           mv app.apk new.apk; sha256sum new.apk | tee new.sha
-      - name: Emulator: install old, then update in place
+      - name: "Emulator: install old, then update in place"
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ inputs.api_level }}
