@@ -1,0 +1,63 @@
+# What fills the hero slot on Home while the recommendation pool resolves.
+# Installs an APK that is already built (downloaded from a previous run's
+# app-android artifact, so no build minutes are spent), finishes onboarding, then
+# takes a burst of screenshots the moment the final onboarding tap lands.
+# Emulator evidence, not hardware evidence: say so wherever it is quoted.
+name: Home load capture (emulator)
+permissions:
+  contents: read
+  actions: read
+on:
+  workflow_dispatch:
+    inputs:
+      apk_artifact_id:
+        description: Artifact id of an app-android artifact in this repo
+        required: true
+      api_level:
+        default: "30"
+      profile:
+        description: AVD device profile (Nexus 5 is the small screen)
+        default: Nexus 5
+      font_scale:
+        default: "1.3"
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Download the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -sSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/${{ github.repository }}/actions/artifacts/${{ inputs.apk_artifact_id }}/zip" -o apk.zip
+          unzip -oq apk.zip -d apk
+          APK=$(find apk -name '*.apk' | head -1)
+          [ -n "$APK" ] || { echo "::error::no apk in the artifact"; exit 1; }
+          cp "$APK" app.apk
+          sha256sum app.apk | tee app.sha
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: "Emulator: install, onboard, burst-capture Home"
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          FONT_SCALE: ${{ inputs.font_scale }}
+        with:
+          api-level: ${{ inputs.api_level }}
+          target: google_apis
+          arch: x86_64
+          profile: ${{ inputs.profile }}
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash scripts/android/home_load.sh
+      - name: Encrypt the results
+        if: always()
+        run: bash scripts/encrypt_results.sh homeload
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: results-homeload, path: results.enc/, retention-days: 7 }
