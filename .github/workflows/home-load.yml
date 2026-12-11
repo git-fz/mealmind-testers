@@ -10,8 +10,10 @@ permissions:
 on:
   workflow_dispatch:
     inputs:
-      apk_artifact_id:
-        description: Artifact id of an app-android artifact in this repo
+      source_repo:
+        default: git-fz/mealmind
+      ref:
+        description: Full commit SHA to build
         required: true
       api_level:
         default: "30"
@@ -27,17 +29,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - name: Download the APK
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.source_repo }}
+          ssh-key: ${{ secrets.SOURCE_REPO_DEPLOY_KEY }}
+          ref: ${{ inputs.ref }}
+          path: src
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build the APK
+        env: { FRAMEWORK: expo }
         run: |
-          set -euo pipefail
-          curl -sSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-            "$GITHUB_API_URL/repos/${{ github.repository }}/actions/artifacts/${{ inputs.apk_artifact_id }}/zip" -o apk.zip
-          unzip -oq apk.zip -d apk
-          APK=$(find apk -name '*.apk' | head -1)
-          [ -n "$APK" ] || { echo "::error::no apk in the artifact"; exit 1; }
-          cp "$APK" app.apk
+          bash scripts/build/android.sh src "$FRAMEWORK" || { echo "::error::build failed"; exit 1; }
           sha256sum app.apk | tee app.sha
       - name: Enable KVM
         run: |
