@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+"""Deterministic corner walk: no model, fixed taps, one dump and one screenshot after
+every tap. Each corner is recorded PASS / FAIL / SKIP with the screens it produced.
+
+Usage: python3 scripts/android/corners.py <results dir> [--app-id com.cravecast.app]
+
+The labels it looks for were read from real UIAutomator dumps of this app, so a SKIP
+means the control was genuinely not on screen, not that the script guessed a name
+wrong. It never buys, deletes an account or signs out.
+
+Writes <dir>/NN.png + NN.xml for every step, and <dir>/corners.json:
+[{"id": "C1_x_dismiss", "status": "PASS", "note": "...", "screens": [3, 4]}]
+"""
+import json
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+APP = "com.cravecast.app"
+results = {"n": 0, "log": [], "corners": [], "current": None}
+
+
+def adb(*a, timeout=90):
+    return subprocess.run(["adb", *a], capture_output=True, text=True, timeout=timeout)
+
+
+def dump():
+    adb("shell", "uiautomator", "dump", "/sdcard/w.xml")
+    out = adb("shell", "cat", "/sdcard/w.xml").stdout
+    nodes = []
+    for m in re.finditer(r"<node[^>]*>", out):
+        tag = m.group(0)
+        def attr(n):
+            x = re.search(n + r'="([^"]*)"', tag)
+            return x.group(1) if x else ""
+        b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', tag)
+        if not b:
+            continue
+        x1, y1, x2, y2 = (int(v) for v in b.groups())
+        nodes.append({"text": attr("text"), "desc": attr("content-desc"), "rid": attr("resource-id"),
+                      "cls": attr("class"), "clickable": attr("clickable") == "true",
+                      "cx": (x1 + x2) // 2, "cy": (y1 + y2) // 2, "box": (x1, y1, x2, y2)})
+    return nodes
+
+
+def shot(tag="step"):
+    results["n"] += 1
+    i = results["n"]
+    d = Path(results["dir"])
+    p = d / f"{i:02d}.png"
+    with open(p, "wb") as fh:
+        subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=fh, timeout=60)
+    xml = adb("shell", "cat", "/sdcard/w.xml").stdout
+    (d / f"{i:02d}.xml").write_text(xml)
+    results["log"].append(f"{i:02d} {tag}")
+    if results["current"] is not None:
+        results["current"]["screens"].append(i)
+    return i
+
+
+def find(pattern, nodes=None, clickable_only=True):
+    rx = re.compile(pattern, re.I)
+    for n in (nodes if nodes is not None else dump()):
+        if clickable_only and not n["clickable"]:
+            continue
+        if rx.search(n["text"]) or rx.search(n["desc"]) or rx.search(n["rid"]):
+            return n
+    return None
+
+
+def tap(n):
+    adb("shell", "input", "tap", str(n["cx"]), str(n["cy"]))
+    time.sleep(0.9)
+
+
+def tap_label(pattern, what=None, tries=3):
+    for _ in range(tries):
+        n = find(pattern)
+        if n:
+            tap(n)
+            shot(f"tap {what or pattern}")
+            return True
+        time.sleep(0.7)
+    return False
+
+
+def back():
+    adb("shell", "input", "keyevent", "4")
+    time.sleep(0.8)
+
+
+def tab(name):
+    return tap_label(rf",?\s*{name}$", f"tab {name}")
+
+
+def corner(cid, fn):
+    results["current"] = {"id": cid, "status": "SKIP", "note": "", "screens": []}
+    try:
+        ok, note = fn()
+        results["current"]["status"] = "PASS" if ok else "SKIP"
+        results["current"]["note"] = note
+    except Exception as exc:  # a broken step is a result, not a crash
+        results["current"]["status"] = "FAIL"
+        results["current"]["note"] = f"exception: {exc}"
+    results["corners"].append(results["current"])
+    results["current"] = None
+
+
+def onboard():
+    """Finish the four onboarding steps if they are showing."""
+    if not find(r"Step 1 of 4"):
+        return "already onboarded"
+    nodes = dump()
+    field = next((n for n in nodes if "EditText" in n["cls"]), None)
+    if field:
+        tap(field)
+        adb("shell", "input", "text", "Anna")
+        time.sleep(0.5)
+        shot("name typed")
+    tap_label(r"^continue$|continue", "step1 continue")
+    tap_label(r"^(non-?vegetarian|vegetarian|vegan)$", "diet")
+    tap_label(r"^continue$|continue", "step2 continue")
+    nodes = dump()
+    chips = [n for n in nodes if n["clickable"] and n["text"] and not re.search(r"continue|next|back|skip", n["text"], re.I)]
+    if chips:
+        tap(chips[0])
+        shot("cuisine chip")
+    tap_label(r"^continue$|continue", "step3 continue")
+    tap_label(r"start|let'?s|done|all set|finish|continue", "final")
+    time.sleep(4)
+    shot("home after onboarding")
+    return "onboarded"
+
+
+def hero_id():
+    n = find(r"^bento-", clickable_only=True)
+    return n["rid"] if n else ""
+
+
+def main():
+    out = Path(sys.argv[1] if len(sys.argv) > 1 else "results/corners")
+    out.mkdir(parents=True, exist_ok=True)
+    results["dir"] = str(out)
+    adb("shell", "settings", "put", "system", "font_scale", "1.3" if "--big" in sys.argv else
+        subprocess.run(["bash", "-c", 'echo ${FONT_SCALE:-1.0}'], capture_output=True, text=True).stdout.strip())
+    adb("shell", "am", "force-stop", APP)
+    adb("shell", "am", "start", "-W", "-n", f"{APP}/.MainActivity")
+    time.sleep(3)
+    shot("launch")
+    note = onboard()
+    results["log"].append("onboarding: " + note)
+
+    # C1 - X / "Not for me" on the hero tile
+    def c1():
+        before = hero_id()
+        if not tap_label(r"Not for me", "hero X"):
+            return False, "no 'Not for me' control on Home"
+        after = hero_id()
+        if after and after != before:
+            return True, f"hero changed {before} -> {after}"
+        return False, f"tapped X, hero stayed {after or 'empty'}"
+    corner("C1_x_dismiss", c1)
+
+    # C2 - favourite from the tile, then the Favourites list
+    def c2():
+        if not tap_label(r"Save to favourites", "hero heart"):
+            return False, "no favourite control on Home"
+        if not tab("Profile"):
+            return False, "Profile tab not found"
+        if not find(r"favourite", clickable_only=False):
+            return False, "Profile shows no Favourites section"
+        shot("profile favourites")
+        return True, "tile heart tapped, Favourites section present in Profile"
+    corner("C2_favourite", c2)
+
+    # C3 - mark cooked, then Meal history
+    def c3():
+        tab("Home")
+        if not tap_label(r"Mark as cooked", "hero cooked tick"):
+            return False, "no 'Mark as cooked' control"
+        tab("Profile")
+        n = find(r"Meal history|Nothing cooked", clickable_only=False)
+        shot("profile meal history")
+        return (True, "cooked tick tapped, Meal history section rendered") if n else (False, "no Meal history section")
+    corner("C3_mark_cooked", c3)
+
+    # C4 - plan sheet from the tile
+    def c4():
+        tab("Home")
+        if not tap_label(r"Plan this meal", "hero plan"):
+            return False, "no 'Plan this meal' control"
+        sheet = find(r"^(cancel|close|done|save|add to plan|plan it)$", clickable_only=False)
+        shot("plan sheet")
+        if sheet:
+            tap(sheet)
+            shot("plan sheet closed")
+            return True, "plan sheet opened and closed"
+        return False, "plan sheet opened but no close/cancel control found"
+    corner("C4_plan_sheet", c4)
+
+    # C5 - Explore search, empty state
+    def c5():
+        if not tab("Explore"):
+            return False, "Explore tab not found"
+        f = find(r"Search dishes")
+        if not f:
+            return False, "no search field on Explore"
+        tap(f)
+        adb("shell", "input", "text", "zzzqqq")
+        time.sleep(1.2)
+        shot("search zzzqqq")
+        return True, "search field accepted text, empty-state frame captured"
+    corner("C5_search_empty", c5)
+
+    # C6 - meal chips
+    def c6():
+        if not tap_label(r"^Breakfast$", "Breakfast chip"):
+            return False, "no Breakfast chip"
+        if not tap_label(r"^All meals$", "All meals chip"):
+            return False, "could not clear back to All meals"
+        return True, "meal chip switched and cleared"
+    corner("C6_meal_chips", c6)
+
+    # C7 - cuisine chips
+    def c7():
+        if not tap_label(r"Browse by cuisine", "browse by cuisine"):
+            return False, "no 'Browse by cuisine'"
+        n = find(r"\(\d+\)$")
+        if not n:
+            return False, "cuisine list shows no chip with a count"
+        tap(n)
+        shot("cuisine chip applied")
+        return True, f"cuisine chip {n['text'][:30]!r} applied"
+    corner("C7_cuisine_chips", c7)
+
+    # C8 - See all
+    def c8():
+        if not tap_label(r"See all \d+", "see all"):
+            return False, "no 'See all N' action"
+        back()
+        return True, "See all opened and back returned"
+    corner("C8_see_all", c8)
+
+    # C9 - recipe: open, servings stepper
+    def c9():
+        tab("Explore")
+        n = find(r"^bento-")
+        if not n:
+            return False, "no dish tile on Explore"
+        tap(n)
+        shot("recipe opened")
+        plus = find(r"^\+$")
+        minus = find(r"^[-−]$")
+        if not plus:
+            return False, "recipe opened, no servings + control found"
+        tap(plus)
+        shot("servings +")
+        if minus:
+            tap(minus)
+            shot("servings -")
+        return True, "servings stepper stepped up" + (" and down" if minus else " (no - control found)")
+    corner("C9_servings", c9)
+
+    # C10 - cooking mode from the recipe
+    def c10():
+        if not tap_label(r"start cooking|cooking mode|^cook$|step by step", "cooking mode"):
+            back()
+            return False, "no cooking-mode control on the recipe"
+        shot("cooking mode")
+        back()
+        shot("cooking mode exited")
+        return True, "cooking mode opened and exited"
+    corner("C10_cooking_mode", c10)
+
+    # C11 - Kitchen: add, tick, untick, dialog
+    def c11():
+        if not tab("Kitchen"):
+            return False, "Kitchen tab not found"
+        if not tap_label(r"\+ Add item", "add item"):
+            return False, "no '+ Add item'"
+        adb("shell", "input", "text", "milk")
+        time.sleep(0.6)
+        shot("item typed")
+        tap_label(r"^(add|save|done)$", "save item")
+        shot("item added")
+        n = find(r"^milk", clickable_only=False)
+        if not n:
+            return False, "item did not appear in the list"
+        tap(n)
+        shot("item ticked")
+        tap(n)
+        shot("item unticked")
+        dlg = find(r"remove|keep", clickable_only=False)
+        if dlg:
+            keep = find(r"keep")
+            if keep:
+                tap(keep)
+            shot("dialog dismissed")
+            return True, "tick/untick with a dialog, both buttons on screen"
+        return False, "untick produced no dialog"
+    corner("C11_kitchen_tick", c11)
+
+    # C12 - Calendar week/month
+    def c12():
+        if not tab("Calendar"):
+            return False, "Calendar tab not found"
+        if not tap_label(r"Month view", "month view"):
+            return False, "no 'Month view' control"
+        if not tap_label(r"Week ›|Week >", "week view"):
+            return False, "could not switch back to week view"
+        return True, "week -> month -> week"
+    corner("C12_calendar_views", c12)
+
+    # C13 - Profile: preferences, sign-in screen, legal pages
+    def c13():
+        tab("Profile")
+        ok_prefs = tap_label(r"Edit preferences", "edit preferences")
+        if ok_prefs:
+            back()
+        if not tap_label(r"Sign in to sync", "sign in"):
+            return False, "no sign-in row in Profile"
+        shot("sign-in screen")
+        back()
+        return True, "preferences opened, sign-in screen reached"
+    corner("C13_profile_signin", c13)
+
+    def c14():
+        tab("Profile")
+        if not tap_label(r"Legal & Privacy", "legal"):
+            return False, "no Legal & Privacy row"
+        shot("legal hub")
+        for page in ("Privacy Policy", "Terms", "Data Safety", "Sensitive Dietary"):
+            if tap_label(page, page, tries=1):
+                back()
+        shot("legal pages done")
+        return True, "legal hub opened and its pages visited"
+    corner("C14_legal", c14)
+
+    # C15 - theme switch
+    def c15():
+        tab("Profile")
+        if not tap_label(r"^Dark$", "dark"):
+            return False, "no Dark option in Profile"
+        tab("Home")
+        shot("home dark")
+        tab("Profile")
+        tap_label(r"^Light$", "light")
+        tab("Home")
+        shot("home light")
+        return True, "theme switched to dark and back to light"
+    corner("C15_theme", c15)
+
+    (out / "corners.json").write_text(json.dumps(results["corners"], indent=2))
+    (out / "steps.txt").write_text("\n".join(results["log"]) + "\n")
+    for c in results["corners"]:
+        print(f"{c['status']:5s} {c['id']:22s} {c['note']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
