@@ -68,23 +68,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: |
-            mkdir -p results
-            PKG=com.cravecast.app
-            echo "== old: $(cat old.sha)" | tee results/update.txt
-            echo "== new: $(cat new.sha)" | tee -a results/update.txt
-            adb install -r old.apk || { echo "::error::old APK would not install"; exit 1; }
-            adb shell am start -n "$PKG/.MainActivity" >/dev/null 2>&1 || adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
-            sleep 20
-            adb exec-out screencap -p > results/1-after-old-install.png
-            adb shell dumpsys package "$PKG" | grep -E 'versionName|versionCode|firstInstallTime|lastUpdateTime' | tee -a results/update.txt
-            adb shell run-as "$PKG" ls files 2>/dev/null | head -5 | tee -a results/update.txt || true
-            adb install -r new.apk || { echo "::error::in-place update refused"; exit 1; }
-            adb shell am start -n "$PKG/.MainActivity" >/dev/null 2>&1 || adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
-            sleep 20
-            adb exec-out screencap -p > results/2-after-update.png
-            adb shell dumpsys package "$PKG" | grep -E 'versionName|versionCode|firstInstallTime|lastUpdateTime' | tee -a results/update.txt
-            adb logcat -d | grep -iE 'FATAL|AndroidRuntime|ReactNativeJS' | head -40 > results/logcat.txt || true
+          script: bash scripts/android/install_update.sh
       - name: Encrypt the results
         if: always()
         run: |
