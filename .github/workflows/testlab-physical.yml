@@ -1,0 +1,89 @@
+# Firebase Test Lab on physical Android hardware, for the signed release APK.
+# Needs the repo secret GCP_TESTLAB_SA_KEY (a Google service-account JSON with
+# Firebase Test Lab Admin + Storage Object Admin on project mealmind-7f21a).
+# Without that secret every step is skipped and the run ends green with a notice:
+# it is safe to fire at any time, it just has nothing to spend.
+# Spark plan allows 5 physical device tests a day; one matrix of 4 devices is 4 of them.
+# The results are encrypted with results_public.pem (public repo: logs are public).
+name: Test Lab physical (release APK)
+permissions:
+  contents: read
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: Direct URL of the signed arm64 release APK
+        required: true
+      apk_sha256:
+        description: Expected sha256 of that APK (refuses a mismatch)
+        required: true
+      ref:
+        description: Commit the APK was built from (for the report only)
+        required: false
+      devices:
+        description: Comma-separated gcloud device specs
+        default: "model=houji,version=35,locale=en,orientation=portrait,model=OP573DL1,version=34,locale=en,orientation=portrait,model=blazer,version=36,locale=en,orientation=portrait,model=e1q,version=36,locale=en,orientation=portrait"
+      timeout:
+        description: Per-device test timeout
+        default: 6m
+env:
+  GCP_KEY: ${{ secrets.GCP_TESTLAB_SA_KEY }}
+jobs:
+  hardware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Do we have a Test Lab key?
+        id: key
+        run: |
+          if [ -z "$GCP_KEY" ]; then
+            echo "::notice::No GCP_TESTLAB_SA_KEY secret in this repo, so no physical device can be booked. Nothing ran, nothing was spent."
+            echo "have=0" >> "$GITHUB_OUTPUT"
+          else
+            echo "have=1" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Download the APK
+        if: steps.key.outputs.have == '1'
+        run: |
+          mkdir -p results
+          curl -fsSL "${{ inputs.apk_url }}" -o app-release.apk
+          GOT=$(sha256sum app-release.apk | cut -d' ' -f1)
+          echo "sha256 $GOT" | tee results/apk.txt
+          [ "$GOT" = "${{ inputs.apk_sha256 }}" ] || { echo "::error::APK sha256 mismatch: got $GOT"; exit 1; }
+      - id: auth
+        if: steps.key.outputs.have == '1'
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_TESTLAB_SA_KEY }}
+      - if: steps.key.outputs.have == '1'
+        uses: google-github-actions/setup-gcloud@v2
+      - name: Robo on physical devices
+        if: steps.key.outputs.have == '1'
+        env:
+          DEVICES: ${{ inputs.devices }}
+          REF: ${{ inputs.ref }}
+          TIMEOUT: ${{ inputs.timeout }}
+        run: |
+          DIR="hardware-$(date +%Y%m%d-%H%M%S)"
+          ARGS=()
+          IFS=',' read -ra SPECS <<< "$DEVICES"
+          for s in "${SPECS[@]}"; do ARGS+=(--device "$s"); done
+          set +e
+          gcloud firebase test android run --project mealmind-7f21a --type robo \
+            --app app-release.apk "${ARGS[@]}" --timeout "$TIMEOUT" \
+            --results-dir="$DIR" --results-bucket= 2>&1 | tee results/testlab.txt
+          echo "exit=$?" >> results/testlab.txt
+          echo "ref=$REF" >> results/testlab.txt
+          B=$(grep -oE 'gs://test-lab-[a-z0-9-]+/' results/testlab.txt | head -1)
+          [ -n "$B" ] && gsutil -m cp -r "$B$DIR/*" results/ 2>&1 | tail -3
+          ls -R results | head -40
+      - name: Encrypt the results
+        if: always()
+        run: |
+          mkdir -p results
+          [ -f results/testlab.txt ] || echo "no Test Lab run in this workflow run" > results/testlab.txt
+          bash scripts/encrypt_results.sh testlab-physical
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: results-testlab-physical, path: results.enc/, retention-days: 7 }
