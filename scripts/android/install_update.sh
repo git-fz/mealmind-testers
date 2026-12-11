@@ -15,6 +15,10 @@ shot() { adb exec-out screencap -p > "$OUT/$1.png"; }
 log "== old: $(cat old.sha)"
 log "== new: $(cat new.sha)"
 log "== devices: $(adb devices | tr '\n' ' ')"
+if [ -n "${FONT_SCALE:-}" ]; then
+  adb shell settings put system font_scale "$FONT_SCALE"
+  log "font_scale set to $FONT_SCALE (now $(adb shell settings get system font_scale | tr -d '\r'))"
+fi
 
 log "-- install old"
 adb install -r old.apk || { log "FAIL old APK would not install"; exit 1; }

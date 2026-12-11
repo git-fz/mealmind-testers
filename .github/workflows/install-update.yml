@@ -20,6 +20,12 @@ on:
         required: true
       api_level:
         default: "34"
+      profile:
+        description: AVD device profile (Nexus 5 is the small screen, pixel_7 the normal phone)
+        default: pixel_6
+      font_scale:
+        description: System font scale (1.3 is the large-text persona)
+        default: "1.0"
 jobs:
   update:
     runs-on: ubuntu-latest
@@ -61,11 +67,13 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: "Emulator: install old, then update in place"
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          FONT_SCALE: ${{ inputs.font_scale }}
         with:
           api-level: ${{ inputs.api_level }}
           target: google_apis
           arch: x86_64
-          profile: pixel_6
+          profile: ${{ inputs.profile }}
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: bash scripts/android/install_update.sh
