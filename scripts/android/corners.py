@@ -27,8 +27,15 @@ def adb(*a, timeout=90):
 
 
 def dump():
-    adb("shell", "uiautomator", "dump", "/sdcard/w.xml")
-    out = adb("shell", "cat", "/sdcard/w.xml").stdout
+    # uiautomator refuses to dump while the window is still settling (it returns nothing at
+    # all right after a launch), so retry until it produces a tree.
+    out = ""
+    for _ in range(8):
+        adb("shell", "uiautomator", "dump", "/sdcard/w.xml")
+        out = adb("shell", "cat", "/sdcard/w.xml").stdout
+        if out.strip().startswith("<?xml"):
+            break
+        time.sleep(1.0)
     nodes = []
     for m in re.finditer(r"<node[^>]*>", out):
         tag = m.group(0)
@@ -72,7 +79,7 @@ def find(pattern, nodes=None, clickable_only=True):
 
 def tap(n):
     adb("shell", "input", "tap", str(n["cx"]), str(n["cy"]))
-    time.sleep(0.9)
+    time.sleep(1.2)
 
 
 def tap_label(pattern, what=None, tries=3):
@@ -147,7 +154,13 @@ def main():
         subprocess.run(["bash", "-c", 'echo ${FONT_SCALE:-1.0}'], capture_output=True, text=True).stdout.strip())
     adb("shell", "am", "force-stop", APP)
     adb("shell", "am", "start", "-W", "-n", f"{APP}/.MainActivity")
-    time.sleep(3)
+    time.sleep(2)
+    # wait until the app has a real screen up: onboarding, or the tab bar
+    for _ in range(25):
+        nodes = dump()
+        if any(re.search(r"Step 1 of 4|^Home$", n["text"]) or re.search(r", Home$", n["desc"]) for n in nodes):
+            break
+        time.sleep(1.5)
     shot("launch")
     note = onboard()
     results["log"].append("onboarding: " + note)
