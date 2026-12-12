@@ -373,7 +373,10 @@ def main():
     def c8():
         if not tab("Explore"):
             return False, "Explore tab not found"
-        scroll_top()   # the tab keeps the scroll position C7 left behind
+        # C7 leaves a cuisine selected, and a filtered Explore is a plain result list with no
+        # section headers, so there is no "See all" to find until the filter is cleared.
+        tap_label(r"^Browse by cuisine$", "clear cuisine")
+        scroll_top()   # the tab also keeps the scroll position C7 left behind
         if not tap_scrolled(r"See all \d+", "see all"):
             return False, "no 'See all N' action"
         shot("see all opened")
