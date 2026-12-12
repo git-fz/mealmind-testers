@@ -180,6 +180,26 @@ def loading_state(nodes):
     return [n["text"] for n in nodes if re.search(r"\bloading\b|please wait", n["text"] or "", re.I)]
 
 
+def modal_open(nodes=None):
+    nodes = nodes if nodes is not None else dump()
+    return [n["text"] for n in nodes if re.search(r"^Plan this dish$|^Pick a dish for", n["text"] or "")]
+
+
+def close_sheets():
+    """A sheet left open covers every later scene, so close it before anything else and prove
+    it is gone rather than assuming the tap landed."""
+    for _ in range(3):
+        if not modal_open():
+            return True
+        close = find(r"^Close$", retries=1)
+        if close:
+            tap(close)
+        else:
+            back()
+        time.sleep(1.5)
+    return not modal_open()
+
+
 def capture(scene, note=""):
     state["n"] += 1
     idx = state["n"]
@@ -193,7 +213,7 @@ def capture(scene, note=""):
     nodes = dump()
     entry = {"scene": scene, "theme": state["theme"], "file": name, "nodes": len(nodes),
              "placeholder": big_placeholder(nodes), "empty": empty_state(nodes),
-             "loading": loading_state(nodes), "note": note}
+             "loading": loading_state(nodes), "modal": modal_open(nodes), "note": note}
     state["shots"].append(entry)
     state["log"].append(f"{idx:02d} {state['theme']} {scene}")
     print(json.dumps(entry))
@@ -286,11 +306,12 @@ def add_kitchen_items(names):
 
 def plan_meals(slots=("breakfast", "lunch", "dinner")):
     """+ Add <slot> opens the dish picker; picking a dish opens the plan sheet, which still needs
-    its Plan button pressed or nothing is saved."""
+    its Plan button pressed, and the sheet only counts as saved once it is gone."""
     planned = []
     if not tab("Calendar"):
         return planned
     for slot in slots:
+        close_sheets()
         n = None
         for _ in range(4):
             n = find(r"^\+ Add " + slot + r"$", retries=1)
@@ -298,27 +319,44 @@ def plan_meals(slots=("breakfast", "lunch", "dinner")):
                 break
             scroll_down(400)
         if not n:
+            state["diag"].append(f"plan {slot}: no add control")
             continue
         tap(n)
         time.sleep(2.5)
-        sheet = find(r"Pick a dish for", retries=2)
         rows = [x for x in dump() if (x["desc"] or "").strip() and len(x["desc"]) > 5
                 and 900 < x["cy"] < 1600 and not x["desc"].startswith(",")
                 and not re.search(r"close|cancel|search", x["desc"], re.I)]
-        if not sheet or not rows:
-            state["diag"].append(f"plan {slot}: sheet={bool(sheet)} rows={len(rows)}")
-            back()
+        if not modal_open() or not rows:
+            state["diag"].append(f"plan {slot}: picker open={bool(modal_open())} rows={len(rows)}")
+            close_sheets()
             continue
+        pick = rows[0]["desc"]
         tap(rows[0])
-        time.sleep(2.5)
-        save = find(r"^Plan$", retries=3)
-        if save:
+        time.sleep(3.5)
+        for attempt in range(3):
+            nodes = dump()
+            alert = [n["text"] for n in nodes if re.search(r"could not plan|nothing was saved", n["text"] or "", re.I)]
+            if alert:
+                state["diag"].append(f"plan {slot}: alert={alert}")
+                ok = find(r"^OK$", nodes=nodes, retries=1)
+                if ok:
+                    tap(ok)
+                break
+            save = next((n for n in nodes if (n["desc"] or "") == "Plan" and n["cy"] > 1300), None) or \
+                   find(r"^Plan$", nodes=nodes, retries=1)
+            if not save:
+                state["diag"].append(f"plan {slot}: no Plan button, screen=" +
+                                     "; ".join((n["text"] or "")[:24] for n in nodes if (n["text"] or "").strip())[:300])
+                break
             tap(save)
             time.sleep(3.0)
-            planned.append(f"{slot}:{rows[0]['desc']}")
+            if not modal_open():
+                break
+            state["diag"].append(f"plan {slot}: sheet still open after Plan attempt {attempt + 1}")
+        if modal_open():
+            close_sheets()
         else:
-            state["diag"].append(f"plan {slot}: no Plan button after picking {rows[0]['desc']!r}")
-            back()
+            planned.append(f"{slot}:{pick}")
         time.sleep(1.0)
     return planned
 
@@ -385,12 +423,14 @@ def open_hero_recipe():
 
 
 def scene_home():
+    close_sheets()
     tab("Home")
     time.sleep(2.5)
     return capture("1-home")
 
 
 def scene_explore():
+    close_sheets()
     if not tab("Explore"):
         return capture("2-explore", "Explore tab not found")
     time.sleep(1.5)
@@ -401,6 +441,7 @@ def scene_explore():
 
 
 def scene_recipe():
+    close_sheets()
     name = open_hero_recipe()
     if name:
         scroll_down(500)
@@ -409,6 +450,7 @@ def scene_recipe():
 
 
 def scene_kitchen():
+    close_sheets()
     if not tab("Kitchen"):
         return capture("5-kitchen", "Kitchen tab not found")
     time.sleep(2.0)
@@ -417,6 +459,7 @@ def scene_kitchen():
 
 
 def scene_planner():
+    close_sheets()
     if not tab("Calendar"):
         return capture("4-planner", "Calendar tab not found")
     time.sleep(2.0)
@@ -425,6 +468,7 @@ def scene_planner():
 
 
 def scene_search():
+    close_sheets()
     if not tab("Explore"):
         return capture("6-search", "Explore tab not found")
     time.sleep(1.5)
@@ -490,7 +534,7 @@ def main():
     (out / "steps.txt").write_text("\n".join(state["log"]) + "\n")
     (out / "diag.txt").write_text("\n".join(state["diag"]) + "\n")
     bad = [f"{s['theme']}-{s['scene']}" for s in state["shots"]
-           if s["placeholder"] or s["loading"] or s["empty"] or s["nodes"] < 5]
+           if s["placeholder"] or s["loading"] or s["empty"] or s.get("modal") or s["nodes"] < 5]
     print("shots:", len(state["shots"]), "flagged:", bad)
     if bad:
         raise SystemExit("flagged frames: " + ", ".join(bad))
