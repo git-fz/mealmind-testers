@@ -243,7 +243,9 @@ def open_recipe():
     adb("shell", "input", "tap", str((x1 + x2) // 2), str(y1 + int((y2 - y1) * 0.35)))
     time.sleep(1.6)
     shot("tap recipe tile")
-    return bool(find(r"^Ingredients$", clickable_only=False, retries=4))
+    # The recipe opens on its hero and description; the Ingredients heading is below the fold
+    # at 1.3x, so it has to be scrolled to, not just looked for on the first screen.
+    return bool(scroll_to(r"^Ingredients$", clickable_only=False))
 
 
 def main():
@@ -455,7 +457,6 @@ def main():
             return False, f"switched to {first}, no '{second}' control to come back"
         shot(second)
         return True, f"toggled {first} -> {second}"
-    corner("C12_calendar_views", c12)
     corner("C12_calendar_views", c12)
 
     # C13 - Profile: preferences, sign-in screen, legal pages
