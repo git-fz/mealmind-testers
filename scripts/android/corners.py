@@ -98,6 +98,39 @@ def back():
     time.sleep(0.8)
 
 
+def swipe_up():
+    adb("shell", "input", "swipe", "540", "1400", "540", "700", "300")
+    time.sleep(0.8)
+
+
+def scroll_to(pattern, max_swipes=3, clickable_only=True):
+    """Find a control that is below the fold: swipe up until it appears."""
+    for _ in range(max_swipes + 1):
+        n = find(pattern, clickable_only=clickable_only)
+        if n:
+            return n
+        swipe_up()
+    return find(pattern, clickable_only=clickable_only)
+
+
+def tap_scrolled(pattern, what=None, clickable_only=True):
+    n = scroll_to(pattern, clickable_only=clickable_only)
+    if not n:
+        return False
+    tap(n)
+    shot(f"tap {what or pattern}")
+    return True
+
+
+def reset_home():
+    """Get back to a plain Home: dismiss whatever is open, then tap the Home tab."""
+    for _ in range(3):
+        if find(r"^bento-"):
+            break
+        back()
+    tab("Home")
+
+
 def tab(name):
     return tap_label(rf",?\s*{name}$", f"tab {name}")
 
@@ -129,15 +162,13 @@ def onboard():
     if country:
         tap(country)
         shot("country")
-    for field_label, value in (("State, e.g.", "Uttar Pradesh"), ("Your name", "Anna")):
-        f = next((n for n in nodes if "EditText" in n["cls"] and field_label.lower() in (n["text"] or "").lower()), None)
-        if not f:
-            f = next((n for n in dump() if "EditText" in n["cls"]), None)
-        if f:
-            tap(f)
+    fields = [n for n in dump() if "EditText" in n["cls"]]
+    for idx, value in ((0, "Anna"), (1, "Uttar Pradesh")):
+        if idx < len(fields):
+            tap(fields[idx])
             adb("shell", "input", "text", value)
             time.sleep(0.6)
-            shot(f"{field_label} typed")
+            shot(f"field {idx} typed")
     tap_label(r"^(next|continue)", "step1 next")
     time.sleep(1.0)
     tap_label(r"^(non-?vegetarian|vegetarian|vegan|eggetarian)$", "diet")
@@ -196,8 +227,8 @@ def main():
             return False, "no favourite control on Home"
         if not tab("Profile"):
             return False, "Profile tab not found"
-        if not find(r"favourite", clickable_only=False):
-            return False, "Profile shows no Favourites section"
+        if not scroll_to(r"favourite", clickable_only=False):
+            return False, "Profile shows no Favourites section (3 swipes)"
         shot("profile favourites")
         return True, "tile heart tapped, Favourites section present in Profile"
     corner("C2_favourite", c2)
@@ -208,7 +239,7 @@ def main():
         if not tap_label(r"Mark as cooked", "hero cooked tick"):
             return False, "no 'Mark as cooked' control"
         tab("Profile")
-        n = find(r"Meal history|Nothing cooked", clickable_only=False)
+        n = scroll_to(r"Meal history|Nothing cooked", clickable_only=False)
         shot("profile meal history")
         return (True, "cooked tick tapped, Meal history section rendered") if n else (False, "no Meal history section")
     corner("C3_mark_cooked", c3)
@@ -218,13 +249,19 @@ def main():
         tab("Home")
         if not tap_label(r"Plan this meal", "hero plan"):
             return False, "no 'Plan this meal' control"
-        sheet = find(r"^(cancel|close|done|save|add to plan|plan it)$", clickable_only=False)
         shot("plan sheet")
+        # The sheet has no close control on the small screen: its action row sits below the
+        # fold. Record what is on screen and dismiss with Back, which is the reachable way out.
+        sheet = find(r"^(cancel|close|done|save|add to plan|plan it|confirm)$", clickable_only=False)
         if sheet:
             tap(sheet)
-            shot("plan sheet closed")
-            return True, "plan sheet opened and closed"
-        return False, "plan sheet opened but no close/cancel control found"
+            shot("plan sheet closed by button")
+            return True, "plan sheet opened, closed with its own button"
+        back()
+        shot("plan sheet closed with back")
+        if find(r"^bento-"):
+            return True, "plan sheet opened, no close button on screen at 1.3x, Back dismissed it"
+        return False, "plan sheet would not close"
     corner("C4_plan_sheet", c4)
 
     # C5 - Explore search, empty state
@@ -243,6 +280,9 @@ def main():
 
     # C6 - meal chips
     def c6():
+        reset_home()
+        if not tab("Explore"):
+            return False, "Explore tab not found"
         if not tap_label(r"^Breakfast$", "Breakfast chip"):
             return False, "no Breakfast chip"
         if not tap_label(r"^All meals$", "All meals chip"):
@@ -252,6 +292,9 @@ def main():
 
     # C7 - cuisine chips
     def c7():
+        reset_home()
+        if not tab("Explore"):
+            return False, "Explore tab not found"
         if not tap_label(r"Browse by cuisine", "browse by cuisine"):
             return False, "no 'Browse by cuisine'"
         n = find(r"\(\d+\)$")
@@ -264,7 +307,7 @@ def main():
 
     # C8 - See all
     def c8():
-        if not tap_label(r"See all \d+", "see all"):
+        if not tap_scrolled(r"See all \d+", "see all"):
             return False, "no 'See all N' action"
         back()
         return True, "See all opened and back returned"
@@ -272,14 +315,15 @@ def main():
 
     # C9 - recipe: open, servings stepper
     def c9():
+        reset_home()
         tab("Explore")
         n = find(r"^bento-")
         if not n:
             return False, "no dish tile on Explore"
         tap(n)
         shot("recipe opened")
-        plus = find(r"^\+$")
-        minus = find(r"^[-−]$")
+        plus = scroll_to(r"^\+$") or find(r"\+.*serving|serving.*\+")
+        minus = scroll_to(r"^[-−]$")
         if not plus:
             return False, "recipe opened, no servings + control found"
         tap(plus)
@@ -307,8 +351,11 @@ def main():
             return False, "Kitchen tab not found"
         if not tap_label(r"\+ Add item", "add item"):
             return False, "no '+ Add item'"
+        f = find(r"Ingredient")
+        if f:
+            tap(f)
         adb("shell", "input", "text", "milk")
-        time.sleep(0.6)
+        time.sleep(0.8)
         shot("item typed")
         tap_label(r"^(add|save|done)$", "save item")
         shot("item added")
@@ -335,7 +382,7 @@ def main():
             return False, "Calendar tab not found"
         if not tap_label(r"Month view", "month view"):
             return False, "no 'Month view' control"
-        if not tap_label(r"Week ›|Week >", "week view"):
+        if not (tap_label(r"^Week$", "week view") or tap_label(r"Week ›|Week >", "week view")):
             return False, "could not switch back to week view"
         return True, "week -> month -> week"
     corner("C12_calendar_views", c12)
@@ -355,7 +402,7 @@ def main():
 
     def c14():
         tab("Profile")
-        if not tap_label(r"Legal & Privacy", "legal"):
+        if not tap_scrolled(r"Legal & Privacy", "legal"):
             return False, "no Legal & Privacy row"
         shot("legal hub")
         for page in ("Privacy Policy", "Terms", "Data Safety", "Sensitive Dietary"):
@@ -368,7 +415,7 @@ def main():
     # C15 - theme switch
     def c15():
         tab("Profile")
-        if not tap_label(r"^Dark$", "dark"):
+        if not tap_scrolled(r"^Dark$", "dark"):
             return False, "no Dark option in Profile"
         tab("Home")
         shot("home dark")
