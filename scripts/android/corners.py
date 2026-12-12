@@ -380,6 +380,8 @@ def main():
     # C5c - proof that a photo can arrive at runtime. Search a dish whose photo is in the
     # bucket manifest but NOT in the build's compiled dishImages.ts: the card must render an
     # image, not the colour+emoji placeholder. Name comes from PROBE_DISH.
+    # A missing card is a SKIP (the check could not run); a card still showing the placeholder
+    # is a FAIL (the check ran and the photo did not arrive).
     def c5c():
         name = os.environ.get("PROBE_DISH", "Shakshuka")
         reset_home()
@@ -390,24 +392,29 @@ def main():
             return False, "no search field on Explore"
         tap(f)
         adb("shell", "input", "text", name)
-        time.sleep(4.5)
+        time.sleep(1.5)
         adb("shell", "input", "keyevent", "4")
-        time.sleep(2.0)
-        nodes = dump()
+        nodes, titles = [], []
+        for _ in range(8):
+            nodes = dump()
+            texts = [(n.get("text") or "").strip() for n in nodes]
+            titles = [t for t in texts if len(t) > 6 and name.lower() in t.lower() and t.lower() != name.lower()]
+            if titles:
+                break
+            time.sleep(1.5)
         shot(f"search {name}")
         texts = [(n.get("text") or "").strip() for n in nodes]
-        titled = [t for t in texts if len(t) > 3]
-        emoji = [t for t in texts if 0 < len(t) <= 3 and any(ord(ch) > 0x2000 for ch in t)]
+        emoji = [t for t in texts if t and len(t) <= 4 and any(ord(ch) > 0x1F000 for ch in t)]
         has_image = any("ImageView" in n["cls"] for n in nodes)
         adb("shell", "input", "keyevent", "123")
         adb("shell", "input", "keyevent", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67")
         time.sleep(0.8)
         back()
-        note = f"titles: {' | '.join(titled[:3])} ; imageNodes={has_image} ; emojiNodes={emoji[:3]}"
-        if not has_image:
-            return False, "no image node on the results screen: " + note
-        if emoji:
-            return False, "still rendering the emoji placeholder: " + note
+        note = f"titles: {' | '.join(titles[:2])} ; imageNodes={has_image} ; emojiNodes={emoji[:3]}"
+        if not titles:
+            return False, "no result card for " + name + ": " + note
+        if not has_image or emoji:
+            raise AssertionError("photo did not arrive, the card still shows the colour+emoji placeholder: " + note)
         return True, "photo rendered from the manifest: " + note
     corner("C5c_manifest_photo", c5c)
 
