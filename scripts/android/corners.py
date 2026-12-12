@@ -535,11 +535,14 @@ def main():
         bar = find(r"pantry-undo-bar", clickable_only=False, retries=3)
         if not bar:
             return False, "item removed, no undo bar appeared"
-        if not find(r"^Undo$"):
+        undo = find(r"^Undo$")
+        if not undo:
             return False, "undo bar shown without an Undo control"
         shot("undo bar")
-        if not tap_label(r"^Undo$", "undo"):
-            return False, "Undo control not tappable"
+        # The bar only lives a few seconds, so tap the control we already hold rather than
+        # spending another dump looking for it again.
+        adb("shell", "input", "tap", str(undo["cx"]), str(undo["cy"]))
+        time.sleep(1.4)
         shot("after undo")
         back_in = find(r"^undoitem", clickable_only=False, retries=3)
         clear_overlays()
