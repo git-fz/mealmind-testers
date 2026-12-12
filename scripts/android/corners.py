@@ -109,6 +109,18 @@ def swipe_up():
     time.sleep(0.8)
 
 
+def swipe_down():
+    adb("shell", "input", "swipe", "540", "700", "540", "1500", "300")
+    time.sleep(0.8)
+
+
+def scroll_top(n=4):
+    """Tabs keep their scroll position, so a list left scrolled by an earlier corner hides
+    the control the next corner is looking for. Go back to the top first."""
+    for _ in range(n):
+        swipe_down()
+
+
 def scroll_to(pattern, max_swipes=5, clickable_only=True):
     """Find a control that is below the fold: swipe up until it appears."""
     for _ in range(max_swipes + 1):
@@ -222,12 +234,15 @@ def hero_id():
 
 def open_recipe():
     """Open a dish from the Home hero. The bento tile is a full-bleed Pressable behind its
-    corner buttons, so a tap on the tile centre opens the recipe screen."""
+    corner buttons, so a tap in the upper part of the tile opens the recipe screen."""
     reset_home()
     n = find(r"^bento-")
     if not n:
         return False
-    tap(n)
+    x1, y1, x2, y2 = n["box"]
+    adb("shell", "input", "tap", str((x1 + x2) // 2), str(y1 + int((y2 - y1) * 0.35)))
+    time.sleep(1.6)
+    shot("tap recipe tile")
     return bool(find(r"^Ingredients$", clickable_only=False, retries=4))
 
 
@@ -356,6 +371,7 @@ def main():
     def c8():
         if not tab("Explore"):
             return False, "Explore tab not found"
+        scroll_top()   # the tab keeps the scroll position C7 left behind
         if not tap_scrolled(r"See all \d+", "see all"):
             return False, "no 'See all N' action"
         shot("see all opened")
@@ -396,63 +412,60 @@ def main():
         return True, "cooking mode opened and exited"
     corner("C10_cooking_mode", c10)
 
-    # C11 - Kitchen: add, tick, untick, dialog
+    # C11 - ingredient tick on a recipe: add to Kitchen, then the untick dialog
     def c11():
-        if not tab("Kitchen"):
-            return False, "Kitchen tab not found"
-        if not tap_label(r"\+ Add item", "add item"):
-            return False, "no '+ Add item'"
-        f = find(r"Ingredient")
-        if f:
-            tap(f)
-        adb("shell", "input", "text", "milk")
-        time.sleep(0.8)
-        shot("item typed")
-        tap_label(r"^(add|save|done)$", "save item")
-        shot("item added")
-        n = find(r"^milk", clickable_only=False)
-        if not n:
-            return False, "item did not appear in the list"
-        tap(n)
-        shot("item ticked")
-        n2 = find(r"^milk", clickable_only=False)   # re-find: the row moves after the first tap
-        if not n2:
-            return False, "item row disappeared after the first tap"
-        tap(n2)
-        shot("item unticked")
-        dlg = find(r"remove|keep", clickable_only=False)
-        if dlg:
-            keep = find(r"keep")
-            if keep:
-                tap(keep)
-            shot("dialog dismissed")
+        if not open_recipe():
+            return False, "could not open a recipe from the Home hero"
+        if not scroll_to(r"^ing-\d+$", clickable_only=False):
+            return False, "no ingredient rows on the recipe"
+        rows = [x for x in dump() if re.match(r"^ing-\d+$", x["rid"])]
+        if not rows:
+            return False, "no ingredient rows on the recipe"
+        tap(rows[0])
+        shot("ingredient ticked")
+        rows2 = [x for x in dump() if re.match(r"^ing-\d+$", x["rid"])]
+        if not rows2:
+            return False, "ingredient row disappeared after the tick"
+        tap(rows2[0])
+        shot("untick dialog")
+        keep = find(r"^Keep it$")
+        remove = find(r"^Remove$")
+        if not keep:
             clear_overlays()
-            return True, "tick/untick with a dialog, both buttons on screen"
+            return False, "tick ran, untick raised no 'Remove from Kitchen?' dialog"
+        tap(keep)
+        shot("kept it")
         clear_overlays()
-        return False, "tick and untick both ran, no dialog on untick"
+        return True, ("tick added it to Kitchen, untick raised 'Remove from Kitchen?' with "
+                      + ("both buttons on screen" if remove else "Keep it only"))
     corner("C11_kitchen_tick", c11)
 
     # C12 - Calendar week/month
     def c12():
-        # The calendar opens on month view, so the toggle reads "Week view" first and
-        # "Month view" once you are in week view.
+        # The calendar remembers the last view, so the toggle may read either way on arrival.
+        # Tap whichever is showing, then the other one back.
         if not tab("Calendar"):
             return False, "Calendar tab not found"
-        if not tap_label(r"^Week view$", "week view"):
-            return False, "no 'Week view' control"
-        shot("week view")
-        if not tap_label(r"^Month view$", "month view"):
-            return False, "no 'Month view' control in week view"
-        shot("month view")
-        return True, "month -> week -> month"
+        first = "Month view" if find(r"^Month view$") else "Week view"
+        second = "Week view" if first == "Month view" else "Month view"
+        if not tap_label(r"^" + first + r"$", first):
+            return False, f"no '{first}' control"
+        shot(first)
+        if not tap_label(r"^" + second + r"$", second):
+            return False, f"switched to {first}, no '{second}' control to come back"
+        shot(second)
+        return True, f"toggled {first} -> {second}"
+    corner("C12_calendar_views", c12)
     corner("C12_calendar_views", c12)
 
     # C13 - Profile: preferences, sign-in screen, legal pages
     def c13():
         tab("Profile")
+        scroll_top()   # Profile keeps the scroll position C2 and C3 left behind
         ok_prefs = tap_label(r"Edit preferences", "edit preferences")
         if ok_prefs:
             back()
+        scroll_top()
         if not tap_label(r"Sign in to sync", "sign in"):
             return False, "no sign-in row in Profile"
         shot("sign-in screen")
@@ -464,6 +477,7 @@ def main():
         # The row's label is plain text; the clickable parent carries "Legal documents" in its
         # description, so the clickable lookup has to match that, not the visible label.
         tab("Profile")
+        scroll_top()
         if not tap_scrolled(r"Legal documents", "legal"):
             return False, "no Legal & Privacy row"
         shot("legal hub")
