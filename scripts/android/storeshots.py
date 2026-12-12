@@ -30,6 +30,18 @@ def adb(*a, timeout=90):
     return subprocess.run(["adb", *a], capture_output=True, text=True, timeout=timeout)
 
 
+def decode(value):
+    """uiautomator writes astral-plane characters as numeric entities, so an emoji image
+    placeholder arrives as &#128031; unless it is decoded."""
+    def sub(m):
+        try:
+            return chr(int(m.group(1)))
+        except ValueError:
+            return m.group(0)
+    value = re.sub(r"&#(\d+);", sub, value or "")
+    return value.replace("&amp;", "&").replace("&quot;", '"').replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">")
+
+
 def dump():
     out = ""
     for _ in range(8):
@@ -50,7 +62,7 @@ def dump():
         if not b:
             continue
         x1, y1, x2, y2 = (int(v) for v in b.groups())
-        nodes.append({"text": attr("text"), "desc": attr("content-desc"), "rid": attr("resource-id"),
+        nodes.append({"text": decode(attr("text")), "desc": decode(attr("content-desc")), "rid": attr("resource-id"),
                       "cls": attr("class"), "clickable": attr("clickable") == "true",
                       "cx": (x1 + x2) // 2, "cy": (y1 + y2) // 2, "box": (x1, y1, x2, y2)})
     return nodes
@@ -190,7 +202,7 @@ def capture(scene, note=""):
 
 def on_home(nodes=None):
     nodes = nodes if nodes is not None else dump()
-    return (any((n["desc"] or "").startswith(", Home") for n in nodes)
+    return (any(re.search(r",\s*Home$", n["desc"] or "") for n in nodes)
             and any(re.search(r"Good (morning|afternoon|evening)", n["text"] or "") for n in nodes))
 
 
@@ -323,9 +335,14 @@ def clear_cuisine():
 
 
 def pick_cuisine():
-    """Apply a cuisine whose dishes are photographed, and prove it by the cards on screen: a
-    cuisine full of emoji image slots is the same reject as no filter at all."""
+    """Apply a cuisine whose visible cards are all photographed. A cuisine full of emoji image
+    slots is the same reject as no filter at all, so score each candidate and keep the first
+    clean one; report the best score if none is clean."""
+    best = (None, 99)
+    adb("shell", "input", "swipe", "150", "430", "950", "430", "300")
+    time.sleep(1.0)
     for target in CUISINE_ORDER:
+        chip = None
         for _ in range(6):
             nodes = dump()
             chip = next((n for n in nodes if (n["desc"] or n["text"] or "").startswith(target + " (")
@@ -334,20 +351,20 @@ def pick_cuisine():
                 break
             adb("shell", "input", "swipe", "950", "430", "150", "430", "300")
             time.sleep(1.0)
-        else:
+        if not chip:
             continue
         tap(chip)
         time.sleep(3.0)
         nodes = dump()
         bad = big_placeholder(nodes)
         cards = [n for n in nodes if (n["rid"] or "").startswith("bento-")]
-        state["diag"].append(f"cuisine {target}: cards={len(cards)} placeholders={bad[:3]}")
+        state["diag"].append(f"cuisine {target}: cards={len(cards)} placeholders={len(bad)} {bad[:2]}")
         if cards and not bad:
-            return chip["desc"] or chip["text"]
-        clear_cuisine()
-        adb("shell", "input", "swipe", "150", "430", "950", "430", "300")
-        time.sleep(1.0)
-    return None
+            return target
+        if len(bad) < best[1]:
+            best = (target, len(bad))
+    state["diag"].append(f"no clean cuisine; best={best[0]} with {best[1]} placeholders")
+    return best[0] if best[0] else None
 
 
 def open_hero_recipe():
