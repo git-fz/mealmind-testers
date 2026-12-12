@@ -228,7 +228,7 @@ def cuisine_chip():
     nodes = dump()
     cands = [n for n in nodes if n["clickable"] and (n["text"] or "").strip()
              and re.search(r"\(\d+\)$", n["text"]) and "Browse by cuisine" not in n["text"]
-             and n["cy"] < 480]
+             and n["cy"] < 620]
     return cands[0] if cands else None
 
 
@@ -293,6 +293,7 @@ def tick_ingredients(count=5):
 
 
 def scene_kitchen():
+    reset_home()
     if not tab("Kitchen"):
         return capture("5-kitchen", state["theme"], "Kitchen tab not found")
     time.sleep(1.5)
@@ -300,6 +301,7 @@ def scene_kitchen():
 
 
 def scene_planner():
+    reset_home()
     if not tab("Calendar"):
         return capture("4-planner", state["theme"], "Calendar tab not found")
     time.sleep(1.5)

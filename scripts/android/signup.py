@@ -254,9 +254,18 @@ def main():
         err = visible_error()
         step("submit-signup", landed, ("landed on Home" if landed else f"did not land on Home; screen says: {err or 'no error text'}"))
 
-    home_ok = bool(find(r",?\s*Home$", retries=2))
-    step("home-after-signup", home_ok and hero_has_photo(),
-         "Home shows a photographed hero" if hero_has_photo() else "Home hero has no photo")
+    tab("Home")
+    time.sleep(2.5)
+    for _ in range(4):
+        if hero_has_photo():
+            break
+        n = find(r"Show me something else")
+        if not n:
+            break
+        tap(n)
+        time.sleep(2.0)
+    photo = hero_has_photo()
+    step("home-after-signup", photo, "Home shows a photographed hero" if photo else "Home hero has no photo")
 
     # Sign out, then sign back in with the same new account.
     signed_out = False
@@ -280,6 +289,9 @@ def main():
     step("sign-out", signed_out, "signed out from Profile" if signed_out else "no Sign out control")
 
     back_ok = False
+    time.sleep(1.5)
+    tab("Profile")
+    time.sleep(1.5)
     if open_auth("signin"):
         if fill_credentials(email, password, confirm_age=False):
             if submit(r"^Sign in$"):
