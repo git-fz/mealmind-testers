@@ -426,7 +426,9 @@ def pick_cuisine():
             time.sleep(3.0)
             nodes = dump()
             bad = big_placeholder(nodes)
-            cards = [n for n in nodes if (n["rid"] or "").startswith("bento-")]
+            # Dish cards are counted by their meta line ("40 min · Punjab"): the card's own
+            # resource id is not always present in a dump, and an empty grid has none.
+            cards = [n for n in nodes if re.search(r"\d+\s*min\s*·", n["text"] or "")]
             state["diag"].append(f"cuisine {name}: cards={len(cards)} placeholders={len(bad)} {bad[:2]}")
             if cards and not bad:
                 return name
