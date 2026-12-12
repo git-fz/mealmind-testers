@@ -321,7 +321,7 @@ def add_kitchen_items(names):
     return {"added": added, "count": count["text"] if count else "unknown"}
 
 
-def plan_meals(slots=("breakfast", "lunch", "dinner")):
+def plan_meals(slots=("breakfast", "lunch", "dinner", "snacks")):
     """+ Add <slot> opens the dish picker; picking a dish opens the plan sheet, which still needs
     its Plan button pressed, and the sheet only counts as saved once it is gone."""
     planned = []
@@ -350,6 +350,14 @@ def plan_meals(slots=("breakfast", "lunch", "dinner")):
         pick = rows[0]["desc"]
         tap(rows[0])
         time.sleep(3.5)
+        # The sheet opens on Dinner whatever slot was asked for, so the meal has to be set
+        # explicitly or every plan lands in the same slot.
+        meal_chip = find(r"^" + slot + r"$", retries=2)
+        if meal_chip:
+            tap(meal_chip)
+            time.sleep(1.0)
+        else:
+            state["diag"].append(f"plan {slot}: no meal chip in the sheet")
         for attempt in range(3):
             nodes = dump()
             plan_btn = next((n for n in nodes if (n["desc"] or "") == "Plan"), None)
@@ -454,15 +462,49 @@ def scene_home():
     return capture("1-home")
 
 
+def clear_search_text():
+    """The search box keeps its query between scenes, so Explore would otherwise be captured
+    as a search result instead of the browse grid."""
+    field = find(r"Search dishes", retries=2)
+    if not field:
+        return False
+    tap(field)
+    adb("shell", "input", "keyevent", "123")
+    adb("shell", "input", "keyevent", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67")
+    time.sleep(1.0)
+    back()
+    time.sleep(1.5)
+    return True
+
+
+def chip_into_view(name, tries=6):
+    for _ in range(tries):
+        chip = next((n for n in dump() if (n["desc"] or n["text"] or "").startswith(name)), None)
+        if not chip:
+            return False
+        x1, y1, x2, y2 = chip["box"]
+        if x1 >= 42 and x2 <= 1038 and (x2 - x1) > 40:
+            return True
+        if x1 >= 900:
+            adb("shell", "input", "swipe", "900", "430", "250", "430", "300")
+        else:
+            adb("shell", "input", "swipe", "250", "430", "900", "430", "300")
+        time.sleep(0.8)
+    return False
+
+
 def scene_explore():
     close_sheets()
     if not tab("Explore"):
         return capture("2-explore", "Explore tab not found")
     time.sleep(1.5)
+    clear_search_text()
     clear_cuisine()
     time.sleep(1.0)
     cuisine = pick_cuisine()
-    return capture("2-explore", f"cuisine filter: {cuisine or 'none applied'}")
+    shown = chip_into_view(cuisine) if cuisine else False
+    return capture("2-explore", f"cuisine filter: {cuisine or 'none applied'}"
+                                + ("" if shown or not cuisine else " (chip off screen)"))
 
 
 def scene_recipe():
@@ -486,7 +528,11 @@ def scene_planner():
     if not tab("Calendar"):
         return capture("4-planner", "Calendar tab not found")
     time.sleep(2.0)
-    scroll_down(400)
+    for _ in range(3):
+        nodes = dump()
+        if not empty_state(nodes):
+            break
+        scroll_down(350)
     return capture("4-planner")
 
 
