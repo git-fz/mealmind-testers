@@ -342,6 +342,37 @@ def main():
         return True, "search field accepted text, empty-state captured, field cleared"
     corner("C5_search_empty", c5)
 
+    # C5b - biryani search ordering. The home-region dish must not sit under a dish from
+    # outside the user's region: the first biryani card on screen must not be an Iraqi one.
+    def c5b():
+        reset_home()
+        if not tab("Explore"):
+            return False, "Explore tab not found"
+        f = find(r"Search dishes") or next((n for n in dump() if "EditText" in n["cls"]), None)
+        if not f:
+            return False, "no search field on Explore"
+        tap(f)
+        adb("shell", "input", "text", "biryani")
+        time.sleep(2.5)
+        shot("search biryani")
+        order = []
+        for n in dump():
+            t = (n.get("text") or "").strip()
+            if t and "biryani" in t.lower() and t not in order and len(t) < 60:
+                order.append(t)
+        adb("shell", "input", "keyevent", "123")
+        adb("shell", "input", "keyevent", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67")
+        time.sleep(1.0)
+        back()
+        if not order:
+            return False, "no biryani results on screen"
+        first = order[0].lower()
+        seen = " | ".join(order[:4])
+        if "erbili" in first or "baghdadi" in first:
+            return False, "an Iraqi biryani is the first result: " + seen
+        return True, "first biryani result is in-region: " + seen
+    corner("C5b_search_biryani", c5b)
+
     # C6 - meal chips
     def c6():
         reset_home()
