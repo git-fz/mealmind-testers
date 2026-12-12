@@ -226,7 +226,9 @@ def cuisine_chip():
     """A cuisine chip carries its dish count, and the row scrolls, so match the "(n)" tail
     rather than a cuisine name that may be off screen."""
     nodes = dump()
-    cands = [n for n in nodes if n["clickable"] and (n["text"] or "").strip()
+    # The chip label is a child Text of the Pressable, so it is not itself clickable; tapping
+    # its centre still lands on the Pressable.
+    cands = [n for n in nodes if (n["text"] or "").strip()
              and re.search(r"\(\d+\)$", n["text"]) and "Browse by cuisine" not in n["text"]
              and n["cy"] < 620]
     return cands[0] if cands else None

@@ -289,6 +289,12 @@ def main():
     step("sign-out", signed_out, "signed out from Profile" if signed_out else "no Sign out control")
 
     back_ok = False
+    time.sleep(2.0)
+    # Signing out clears local data and drops the app back to onboarding (by design), so a
+    # returning user onboards again before the sign-in form is reachable.
+    onboarding_again = onboard()
+    step("onboarding-after-signout", onboarding_again == "onboarded" or bool(find(r",?\s*Home$")),
+         f"after sign out: {onboarding_again}")
     time.sleep(1.5)
     tab("Profile")
     time.sleep(1.5)
