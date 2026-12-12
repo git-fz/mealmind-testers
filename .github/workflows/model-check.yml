@@ -6,20 +6,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: List Gemini models the key can call
+      - name: Probe candidate models with one tiny call each
         env:
           KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          set -euo pipefail
-          curl -sf "https://generativelanguage.googleapis.com/v1beta/models?key=$KEY&pageSize=200" -o models.json
-          python3 - <<'PY'
-          import json
-          d=json.load(open('models.json'))
-          rows=[]
-          for m in d.get('models',[]):
-              if 'generateContent' in m.get('supportedGenerationMethods',[]):
-                  rows.append((m['name'].split('/')[-1], m.get('displayName','')))
-          print("count:", len(rows))
-          for n,dn in sorted(rows):
-              print(n, "|", dn)
-          PY
+          set -uo pipefail
+          for m in gemini-3.5-flash gemini-3.6-flash gemini-flash-latest gemini-3.1-flash-lite gemini-2.5-flash; do
+            body=$(jq -n '{contents:[{parts:[{text:"say ok"}]}],generationConfig:{maxOutputTokens:8}}')
+            out=$(curl -s -w '\n%{http_code}' -X POST -H 'Content-Type: application/json' -d "$body" \
+              "https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent?key=$KEY")
+            code=$(printf '%s' "$out" | tail -1)
+            msg=$(printf '%s' "$out" | sed '$d' | jq -r '.error.message // (.candidates[0].content.parts[0].text // "ok")' 2>/dev/null | head -c 160)
+            echo "PROBE $m -> $code | $msg"
+          done
