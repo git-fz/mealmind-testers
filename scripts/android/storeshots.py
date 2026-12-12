@@ -488,8 +488,21 @@ def clear_search_text():
     adb("shell", "input", "keyevent", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67")
     time.sleep(1.0)
     back()
-    time.sleep(1.5)
+    time.sleep(0.8)
+    adb("shell", "input", "keyevent", "111")
+    time.sleep(0.8)
+    # Move focus off the input entirely: a blinking caret in a store frame reads as a live field.
+    chip = find(r"^All meals$", retries=1)
+    if chip:
+        tap(chip)
+    time.sleep(1.2)
     return True
+
+
+def chip_row_to_start(times=4):
+    for _ in range(times):
+        adb("shell", "input", "swipe", "250", "430", "950", "430", "300")
+        time.sleep(0.7)
 
 
 def chip_into_view(name, tries=6):
@@ -509,17 +522,18 @@ def chip_into_view(name, tries=6):
 
 
 def scene_explore():
+    """Frame the cuisine chips whole, starting from the first one, with the photographed grid
+    under them. Scrolled down a little so the search field (and any caret in it) is out of frame."""
     close_sheets()
     if not tab("Explore"):
         return capture("2-explore", "Explore tab not found")
     time.sleep(1.5)
     clear_search_text()
     clear_cuisine()
-    time.sleep(1.0)
-    cuisine = pick_cuisine()
-    shown = chip_into_view(cuisine) if cuisine else False
-    return capture("2-explore", f"cuisine filter: {cuisine or 'none applied'}"
-                                + ("" if shown or not cuisine else " (chip off screen)"))
+    chip_row_to_start()
+    scroll_down(320)
+    time.sleep(1.2)
+    return capture("2-explore", "cuisine chip row from its first chip, no filter applied")
 
 
 def scene_recipe():
@@ -603,10 +617,14 @@ def main():
     print(json.dumps({"prepared": prepared}))
     state["diag"].append(f"prepared: {prepared}")
 
+    only = sys.argv[2] if len(sys.argv) > 2 else ""
     for theme in ("light", "dark"):
         state["theme"] = theme
         adb("shell", "cmd", "uimode", "night", "yes" if theme == "dark" else "no")
         time.sleep(3.5)
+        if only == "explore":
+            scene_explore()
+            continue
         scene_home()
         scene_explore()
         scene_recipe()
