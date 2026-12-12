@@ -121,6 +121,7 @@ export ECR_REAL_ADB
 ALLOWED="Bash(adb:*),Bash(python3 scripts/android/screen.py:*),Bash(python3 scripts/android/type.py:*),Bash(sleep:*),Bash(ls:*),Bash(mkdir:*),Read(AGENT_BRIEF.md),Read(briefs/**),Read(personas.json),Read(bug_report.md),Read(results/**),Write(./results/**),Edit(./results/**)"
 SETTINGS="Device: ${DEVICE}, font scale x${FONT_SCALE:-1.0}, theme ${THEME:-light}${A11Y}, language $LOCALE."
 CODE=0
+AGENT_FAILED=0
 # The map maker's agent, for the forms the robot could not pass: map_agent <model> <folder>
 map_agent() {
   local model=$1 dir=$2
@@ -132,7 +133,9 @@ map_agent() {
     --model "$model" --max-turns 200 --output-format json --tools "$AGENT_TOOLS" --allowedTools "$ALLOWED" \
     > results/agent-output.json 2> results/agent-errors.txt
   CODE=$?
-  python3 scripts/agent_status.py results/agent-output.json results/agent-errors.txt "$PERSONA" || true
+  # Status only here: in the map modes the robot may legitimately hand the forms to a larger
+  # model, so an empty action log is not by itself a failure. Hard errors still fail the run.
+  python3 scripts/agent_status.py results/agent-output.json results/agent-errors.txt "$PERSONA" || AGENT_FAILED=1
   python3 scripts/ecr_trace.py "$dir" --persona "$PERSONA" --app-id "$APP_ID" --agent-output results/agent-output.json || true
 }
 case "${MAP:-none}" in
@@ -170,7 +173,7 @@ case "${MAP:-none}" in
       --model "${MODEL:-sonnet}" --max-turns 400 --output-format json --tools "$AGENT_TOOLS" --allowedTools "$ALLOWED" \
       > results/agent-output.json 2> results/agent-errors.txt
     CODE=$?
-    python3 scripts/agent_status.py results/agent-output.json results/agent-errors.txt "$PERSONA" || true
+    python3 scripts/agent_status.py results/agent-output.json results/agent-errors.txt "$PERSONA" --actions "$ECR_ACTION_LOG" || AGENT_FAILED=1
     python3 scripts/ecr_trace.py "results/$PERSONA" --persona "$PERSONA" --app-id "$APP_ID" --agent-output results/agent-output.json || true   # never fails the run
     # When traces are kept for this persona and app (traces/<app>/<persona>/): did the agent reach their last screen?
     python3 scripts/goal_check.py "results/$PERSONA" --persona "$PERSONA" --app-id "$APP_ID" || true
@@ -188,3 +191,9 @@ if [ "${REPLAY_PATH:-false}" = true ]; then
   done
 fi
 echo "Agent finished (exit $CODE), $(find "results/$PERSONA" -type f | wc -l) files"
+# 7. A run the agent could not do is a failed run. An empty artifact that reads as a pass is how a
+#    bug ships believing it was tested.
+if [ "$AGENT_FAILED" = 1 ]; then
+  echo "::error::the persona agent did not act on the phone: failing the run instead of uploading an empty result"
+  exit 1
+fi

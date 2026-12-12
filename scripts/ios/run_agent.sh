@@ -3,6 +3,7 @@
 # installs and launches the app, then hands the simulator to Claude Code.
 set -uo pipefail
 : "${UDID:?}"
+AGENT_FAILED=0
 mkdir -p "results/$PERSONA"
 for h in $BLOCK_HOSTS; do
   if curl -s -m 6 -o /dev/null "https://$h/"; then echo "$h reachable: aborting"; exit 1; fi
@@ -51,10 +52,16 @@ claude -p "Read $BRIEF and personas.json, then do the mission until the final re
   --tools "$AGENT_TOOLS" --allowedTools "Bash(bash scripts/ios/gesture.sh:*),Bash(python3 scripts/ios/screen.py:*),Bash(python3 scripts/ios/type.py:*),Bash(sleep:*),Bash(ls:*),Bash(mkdir:*),Read(AGENT_BRIEF.md),Read(briefs/**),Read(personas.json),Read(bug_report.md),Read(results/**),Write(./results/**),Edit(./results/**)" \
   > results/agent-output.json 2> results/agent-errors.txt
 CODE=$?
-python3 scripts/agent_status.py results/agent-output.json results/agent-errors.txt "$PERSONA" || true
+python3 scripts/agent_status.py results/agent-output.json results/agent-errors.txt "$PERSONA" || AGENT_FAILED=1
 if [ -n "$REC" ]; then
   kill -INT "$REC" 2>/dev/null
   for _ in $(seq 1 30); do kill -0 "$REC" 2>/dev/null || break; sleep 1; done
   cat "$RUNNER_TEMP/rec.log"; ls -l "results/$PERSONA/video"
 fi
 echo "Agent finished (exit $CODE), $(ls "results/$PERSONA" | wc -l) files"
+# A run the agent could not do is a failed run: an empty artifact that reads as a pass is how a
+# bug ships believing it was tested. iOS has no per-action log, so the gate is the agent's status.
+if [ "$AGENT_FAILED" = 1 ]; then
+  echo "::error::the persona agent could not run: failing the run instead of uploading an empty result"
+  exit 1
+fi

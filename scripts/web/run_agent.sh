@@ -3,6 +3,7 @@
 # to Claude Code. The agent's output goes to results/ (encrypted later), never to the public log.
 set -uo pipefail
 : "${WEB_URL:?web_url missing}" "${PERSONA:?}"
+AGENT_FAILED=0
 export WEB_PORT="${WEB_PORT:-9333}"
 mkdir -p "results/$PERSONA"
 LOG="${RUNNER_TEMP:-/tmp}/browser-$PERSONA.log"
@@ -40,7 +41,13 @@ claude -p "Read $BRIEF and personas.json, then do the mission until the final re
   --tools "$AGENT_TOOLS" --allowedTools "Bash(bash scripts/web/gesture.sh:*),Bash(python3 scripts/web/screen.py:*),Bash(python3 scripts/web/type.py:*),Bash(sleep:*),Bash(ls:*),Bash(mkdir:*),Read(./**),Edit(./results/**)" \
   > results/agent-output.json 2> results/agent-errors.txt
 CODE=$?
-python3 scripts/agent_status.py results/agent-output.json results/agent-errors.txt "$PERSONA" || true
+python3 scripts/agent_status.py results/agent-output.json results/agent-errors.txt "$PERSONA" || AGENT_FAILED=1
 stop_browser
 trap - EXIT
 echo "Agent finished (exit $CODE), $(find "results/$PERSONA" -type f | wc -l) files"
+# A run the agent could not do is a failed run: an empty artifact that reads as a pass is how a
+# bug ships believing it was tested. The web agent has no per-action log, so the gate is its status.
+if [ "$AGENT_FAILED" = 1 ]; then
+  echo "::error::the persona agent could not run: failing the run instead of uploading an empty result"
+  exit 1
+fi

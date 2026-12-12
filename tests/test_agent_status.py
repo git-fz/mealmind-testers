@@ -86,7 +86,8 @@ class Output(unittest.TestCase):
             full_env["GITHUB_STEP_SUMMARY"] = str(summary)
         proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "agent_status.py"),
                                str(d / "o.json"), str(d / "e.txt"), "anna"],
-                              capture_output=True, text=True, env=full_env, check=True)
+                              capture_output=True, text=True, env=full_env, check=False)
+        self.last_code = proc.returncode
         return proc.stdout, summary.read_text(encoding="utf-8") if summary.exists() else ""
 
     def test_actions_annotation_and_summary_without_the_report(self):
@@ -113,10 +114,44 @@ class Output(unittest.TestCase):
         out, _ = self.run_script({"subtype": "success", "is_error": True, "result": "Credit balance is too low"})
         self.assertEqual(out.strip(), "WARNING: anna: found no API credit")
 
+    def test_a_run_that_could_not_act_exits_non_zero(self):
+        # A silent pass is how a bug ships believing it was tested: no actions, no green run.
+        self.run_script({"subtype": "success", "is_error": False, "num_turns": 12, "result": SECRET_TEXT},
+                        env={"GITHUB_ACTIONS": "true"})
+        self.assertEqual(self.last_code, 0)
+        self.run_script({"subtype": "success", "is_error": True, "result": "API Error: 429 rate_limit_error"},
+                        env={"GITHUB_ACTIONS": "true"})
+        self.assertEqual(self.last_code, 1)
+
     def test_annotation_titles_have_no_reserved_characters(self):
         for level, title, _ in agent_status.PROBLEMS.values():
             self.assertIn(level, ("warning", "error"))
             self.assertNotRegex(title, "[:,%\n]")
+
+
+class Actions(unittest.TestCase):
+    def test_no_action_rows_is_no_actions(self):
+        d = Path(tempfile.mkdtemp())
+        out, err, acts = d / "o.json", d / "e.txt", d / "actions.tsv"
+        out.write_text(json.dumps({"subtype": "success", "is_error": False, "num_turns": 1}), encoding="utf-8")
+        err.write_text("", encoding="utf-8")
+        acts.write_text("", encoding="utf-8")
+        self.assertEqual(agent_status.classify(out, err, acts)[0], "no_actions")
+        acts.write_text("1\ttap\tKitchen\n2\tshot\t01\n", encoding="utf-8")
+        self.assertEqual(agent_status.classify(out, err, acts)[0], "finished")
+
+    def test_no_actions_exits_non_zero(self):
+        d = Path(tempfile.mkdtemp())
+        (d / "o.json").write_text(json.dumps({"subtype": "success", "is_error": False, "num_turns": 1}),
+                                  encoding="utf-8")
+        (d / "e.txt").write_text("", encoding="utf-8")
+        (d / "a.tsv").write_text("", encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "LLM_BASE_URL", "ANTHROPIC_API_KEY")}
+        proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "agent_status.py"),
+                               str(d / "o.json"), str(d / "e.txt"), "anna", "--actions", str(d / "a.tsv")],
+                              capture_output=True, text=True, env=env, check=False)
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("took no action", proc.stdout)
 
 
 class Wiring(unittest.TestCase):
@@ -124,6 +159,16 @@ class Wiring(unittest.TestCase):
         for f in ("scripts/ios/run_agent.sh", "scripts/android/run_agent.sh", "scripts/collect.sh"):
             with self.subTest(f=f):
                 self.assertIn("agent_status.py", (ROOT / f).read_text(encoding="utf-8"))
+
+    def test_an_agent_that_could_not_run_fails_the_run(self):
+        for f in ("scripts/android/run_agent.sh", "scripts/ios/run_agent.sh", "scripts/web/run_agent.sh"):
+            with self.subTest(f=f):
+                text = (ROOT / f).read_text(encoding="utf-8")
+                self.assertIn("AGENT_FAILED=1", text)
+                self.assertIn('if [ "$AGENT_FAILED" = 1 ]', text)
+                self.assertIn("::error::", text)
+        self.assertIn('--actions "$ECR_ACTION_LOG"',
+                      (ROOT / "scripts/android/run_agent.sh").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -37,7 +37,14 @@ PROBLEMS = {
                   "Claude Code wrote no result: see results/agent-errors.txt in the decrypted results."),
     "error": ("warning", "stopped on an error",
               "See results/agent-output.json in the decrypted results."),
+    "no_actions": ("error", "took no action on the phone",
+                   "The agent finished without touching the phone, so this run proves nothing: check "
+                   "results/agent-errors.txt and the model's own output."),
 }
+
+# The statuses that mean the agent never did its work: the run must fail, not upload an empty
+# artifact that reads as a pass. finished and max_turns both mean it acted.
+RAN = ("finished", "max_turns")
 
 
 def read(path):
@@ -48,8 +55,23 @@ def read(path):
         return ""
 
 
-def classify(output_path, errors_path):
+def actions_taken(actions_path):
+    """Data rows in the action log the agent's tools append to (0 when it never acted)."""
+    if not actions_path:
+        return None
+    rows = [ln for ln in read(actions_path).splitlines() if ln.strip()]
+    return len(rows)
+
+
+def classify(output_path, errors_path, actions_path=None):
     """(status, details) where details has the number of turns and the cost when known."""
+    status, details = _classify(output_path, errors_path)
+    if status in RAN and actions_taken(actions_path) == 0:
+        return "no_actions", details
+    return status, details
+
+
+def _classify(output_path, errors_path):
     raw, errors = read(output_path).strip(), read(errors_path)
     try:
         data = json.loads(raw) if raw else None
@@ -94,14 +116,20 @@ def secret_name():
 
 
 def main(argv):
+    argv = list(argv)
+    actions_path = None
+    if "--actions" in argv:
+        i = argv.index("--actions")
+        actions_path = argv[i + 1] if i + 1 < len(argv) else None
+        del argv[i:i + 2]
     if len(argv) != 4:
         sys.exit(__doc__)
     persona = re.sub(r"[^\w.-]", "", argv[3]) or "agent"
-    status, details = classify(argv[1], argv[2])
+    status, details = classify(argv[1], argv[2], actions_path)
     line = f"{persona}: {describe(status, details)}"
     if os.environ.get("GITHUB_ACTIONS") != "true":
         print(("WARNING: " if status in PROBLEMS else "") + line)
-        return status
+        return 0 if status in RAN else 1
     if status in PROBLEMS:
         level, title, hint = PROBLEMS[status]
         print(f"::{level} title={persona} {title}::{hint.format(secret=secret_name())}")
@@ -111,8 +139,8 @@ def main(argv):
     if summary:
         with open(summary, "a", encoding="utf-8") as f:
             f.write(f"Agent {line}\n")
-    return status
+    return 0 if status in RAN else 1
 
 
 if __name__ == "__main__":
-    main(sys.argv)
+    sys.exit(main(sys.argv))
