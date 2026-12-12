@@ -12,6 +12,7 @@ Writes <dir>/NN.png + NN.xml for every step, and <dir>/corners.json:
 [{"id": "C1_x_dismiss", "status": "PASS", "note": "...", "screens": [3, 4]}]
 """
 import json
+import os
 import re
 import subprocess
 import sys
@@ -375,6 +376,40 @@ def main():
             return False, "an Iraqi biryani is the first result: " + seen
         return True, "first biryani result is in-region: " + seen
     corner("C5b_search_biryani", c5b)
+
+    # C5c - proof that a photo can arrive at runtime. Search a dish whose photo is in the
+    # bucket manifest but NOT in the build's compiled dishImages.ts: the card must render an
+    # image, not the colour+emoji placeholder. Name comes from PROBE_DISH.
+    def c5c():
+        name = os.environ.get("PROBE_DISH", "Shakshuka")
+        reset_home()
+        if not tab("Explore"):
+            return False, "Explore tab not found"
+        f = find(r"Search dishes") or next((n for n in dump() if "EditText" in n["cls"]), None)
+        if not f:
+            return False, "no search field on Explore"
+        tap(f)
+        adb("shell", "input", "text", name)
+        time.sleep(4.5)
+        adb("shell", "input", "keyevent", "4")
+        time.sleep(2.0)
+        nodes = dump()
+        shot(f"search {name}")
+        texts = [(n.get("text") or "").strip() for n in nodes]
+        titled = [t for t in texts if len(t) > 3]
+        emoji = [t for t in texts if 0 < len(t) <= 3 and any(ord(ch) > 0x2000 for ch in t)]
+        has_image = any("ImageView" in n["cls"] for n in nodes)
+        adb("shell", "input", "keyevent", "123")
+        adb("shell", "input", "keyevent", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67")
+        time.sleep(0.8)
+        back()
+        note = f"titles: {' | '.join(titled[:3])} ; imageNodes={has_image} ; emojiNodes={emoji[:3]}"
+        if not has_image:
+            return False, "no image node on the results screen: " + note
+        if emoji:
+            return False, "still rendering the emoji placeholder: " + note
+        return True, "photo rendered from the manifest: " + note
+    corner("C5c_manifest_photo", c5c)
 
     # C6 - meal chips
     def c6():
