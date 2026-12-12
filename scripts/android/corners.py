@@ -494,7 +494,13 @@ def main():
         return True, f"legal hub opened, {visited} pages visited"
     corner("C14_legal", c14)
 
-    # C15 - theme switch
+    # C15 - theme switch. The app's own setting wins over the system mode, so the cell ends by
+    # putting the app back into the theme this run was launched with; otherwise every cell
+    # after it (C16) is captured light even in the dark run.
+    def system_dark():
+        out = adb("shell", "cmd", "uimode", "night").stdout or ""
+        return "yes" in out.lower()
+
     def c15():
         tab("Profile")
         if not (tap_scrolled(r"^Dark$", "dark")
@@ -506,6 +512,12 @@ def main():
         tap_label(r"^Light$", "light")
         tab("Home")
         shot("home light")
+        if system_dark():
+            tab("Profile")
+            tap_label(r"^Dark$", "dark")
+            tab("Home")
+            shot("home dark again")
+            return True, "theme switched dark -> light -> dark, left dark for this run"
         return True, "theme switched to dark and back to light"
     corner("C15_theme", c15)
 
