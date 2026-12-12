@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Store screenshot set: six scenes, light theme then dark, at the emulator's native
-resolution (1080x1920, 9:16 portrait). No model, fixed taps.
+resolution (1080x1920, 9:16 portrait).
 
 Usage: python3 scripts/android/storeshots.py <results dir>
 
-Writes <dir>/light-1-home.png ... <dir>/dark-6-search.png plus a matching .xml per shot and
-<dir>/shots.json with, per shot: scene, theme, file, px, placeholder, loading, empty and note.
+Writes <dir>/light-1-home.png ... <dir>/dark-6-search.png plus the uiautomator dump that was
+on screen for each shot, and <dir>/shots.json with, per shot: scene, theme, file, and flags for
+a placeholder glyph, loading text, an empty state, or a missing app.
 
-Real state is built first (a photographed hero, ingredients ticked into Kitchen from a real
-recipe, three planned meals) so no scene can land on an empty or placeholder state. Every
-scene records what it actually found, so a bad frame is visible in the JSON, not just on screen.
+Real state is built first (ingredients in the Kitchen, three planned meals) so no scene can land
+on an empty state, and every scene verifies it is looking at the app before it captures. A run
+that loses the app stops with a diagnostic instead of writing twelve junk frames.
 """
 import json
 import re
@@ -19,8 +20,10 @@ import time
 from pathlib import Path
 
 APP = "com.cravecast.app"
-PHOTO_CUISINES = ("Awadhi", "Mughlai", "Punjabi", "Bengali", "Hyderabadi", "Kashmiri", "Bihari")
-state = {"n": 0, "dir": "", "theme": "light", "log": [], "shots": []}
+MAIN = f"{APP}/.MainActivity"
+CUISINE_ORDER = ("Punjab", "Uttar Pradesh", "Bengali", "Awadhi", "Mughlai", "Hyderabadi", "Kashmiri", "Bihari")
+state = {"n": 0, "dir": "", "theme": "light", "log": [], "shots": [], "diag": [],
+         "filled0": False, "consent": False}
 
 
 def adb(*a, timeout=90):
@@ -49,14 +52,13 @@ def dump():
         x1, y1, x2, y2 = (int(v) for v in b.groups())
         nodes.append({"text": attr("text"), "desc": attr("content-desc"), "rid": attr("resource-id"),
                       "cls": attr("class"), "clickable": attr("clickable") == "true",
-                      "focused": attr("focused") == "true",
                       "cx": (x1 + x2) // 2, "cy": (y1 + y2) // 2, "box": (x1, y1, x2, y2)})
     return nodes
 
 
 def find(pattern, nodes=None, retries=3):
-    """Labels sit on child Text nodes that are not themselves clickable, so match anything
-    and tap its centre: the touch lands on the parent control."""
+    """Labels sit on child Text nodes that are not themselves clickable, so match anything and
+    tap its centre: the touch lands on the parent control."""
     rx = re.compile(pattern, re.I)
     for _ in range(retries):
         for n in (nodes if nodes is not None else dump()):
@@ -78,273 +80,338 @@ def back():
     time.sleep(0.8)
 
 
-def swipe_up():
-    adb("shell", "input", "swipe", "540", "1400", "540", "700", "300")
-    time.sleep(0.8)
+def scroll_down(px=600):
+    """Content scroll only: starts and ends well below the status bar so it cannot open the shade."""
+    adb("shell", "input", "swipe", "540", str(1200 + px // 2), "540", str(1200 - px // 2), "300")
+    time.sleep(0.9)
 
 
-def swipe_down():
-    adb("shell", "input", "swipe", "540", "700", "540", "1500", "300")
-    time.sleep(0.8)
+def scroll_up(px=600):
+    adb("shell", "input", "swipe", "540", str(1200 - px // 2), "540", str(1200 + px // 2), "300")
+    time.sleep(0.9)
+
+
+def collapse_shade():
+    adb("shell", "cmd", "statusbar", "collapse")
+
+
+def focused():
+    for args in (("dumpsys", "window", "windows"), ("dumpsys", "activity", "activities")):
+        out = adb("shell", *args).stdout
+        m = re.findall(r"m(?:CurrentFocus|ResumedActivity)=?[=: ]+(?:Window\{[^}]*?\s)?([\w.]+/[\w.$]+)", out)
+        if m:
+            return m[-1]
+    return ""
+
+
+def ensure_app(tries=4):
+    """The app must be the focused window before any tap is meaningful. If it is not, restart it;
+    never press back to escape, because that walks out to the launcher and every later tap
+    lands on the home screen."""
+    for i in range(tries):
+        f = focused()
+        if f.startswith(APP):
+            return True
+        state["diag"].append(f"ensure_app {i}: focus={f!r}")
+        collapse_shade()
+        adb("shell", "am", "start", "-n", MAIN)
+        time.sleep(6)
+    f = focused()
+    state["diag"].append(f"ensure_app gave up: focus={f!r}")
+    return f.startswith(APP)
+
+
+def require_app(where):
+    if ensure_app():
+        return
+    raise SystemExit(f"app not focused at {where}; focus={focused()!r}")
+
+
+def dismiss_system_dialog():
+    n = find(r"^(allow|while using the app|ok)$", retries=1)
+    if n:
+        tap(n)
 
 
 def tab(name):
-    n = find(r"(^|,\s*)" + name + r"($|,|\s)")
+    if not ensure_app():
+        return False
+    n = find(r"(^|,\s*)" + name + r"$", retries=2)
     if not n:
         return False
     tap(n)
-    time.sleep(1.2)
+    time.sleep(1.4)
     return True
 
 
-def clear_overlays():
-    for _ in range(2):
-        n = find(r"^(cancel)$", retries=1)
-        if not n:
-            break
-        tap(n)
-    for _ in range(3):
-        if any("EditText" in x["cls"] and x.get("focused") for x in dump()):
-            back()
-        else:
-            break
-
-
-def reset_home():
-    clear_overlays()
-    for _ in range(4):
-        if find(r"(^|,\s*)Home($|,)", retries=1):
-            break
-        back()
-        clear_overlays()
-    tab("Home")
-    for _ in range(3):
-        swipe_down()
-
-
-def emoji_texts(nodes):
-    return [t for t in ((n["text"] or "").strip() for n in nodes)
-            if t and len(t) <= 4 and any(ord(ch) > 0x1F000 for ch in t)]
+def big_placeholder(nodes):
+    """An emoji drawn in an image slot: the card image the dish never got. Design emoji in a
+    title are small, so only count a glyph that fills a picture-sized box."""
+    hits = []
+    for n in nodes:
+        t = (n["text"] or "").strip()
+        if not t or len(t) > 3 or not any(ord(ch) > 0x1F000 for ch in t):
+            continue
+        w = n["box"][2] - n["box"][0]
+        h = n["box"][3] - n["box"][1]
+        if w >= 120 and h >= 120:
+            hits.append(t)
+    return hits
 
 
 def empty_state(nodes):
-    return any(re.search(r"nothing planned|is empty|no dishes match|your own recipes live here|add your first",
-                         n["text"] or "", re.I) for n in nodes)
+    return [n["text"] for n in nodes if re.search(
+        r"nothing planned|is empty|no dishes match|your own recipes live here|nothing to buy", n["text"] or "", re.I)]
 
 
 def loading_state(nodes):
-    return any(re.search(r"loading|please wait", n["text"] or "", re.I) for n in nodes)
+    return [n["text"] for n in nodes if re.search(r"\bloading\b|please wait", n["text"] or "", re.I)]
 
 
 def capture(scene, note=""):
     state["n"] += 1
     idx = state["n"]
     d = Path(state["dir"])
+    require_app(f"capture {scene}")
     name = f"{state['theme']}-{scene}.png"
     with open(d / name, "wb") as fh:
         subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=fh, timeout=60)
     xml = adb("shell", "cat", "/sdcard/w.xml").stdout
     (d / f"{idx:02d}-{state['theme']}-{scene}.xml").write_text(xml)
     nodes = dump()
-    entry = {"scene": scene, "theme": state["theme"], "file": name,
-             "placeholder": bool(emoji_texts(nodes)), "loading": loading_state(nodes),
-             "empty": empty_state(nodes), "note": note}
+    entry = {"scene": scene, "theme": state["theme"], "file": name, "nodes": len(nodes),
+             "placeholder": big_placeholder(nodes), "empty": empty_state(nodes),
+             "loading": loading_state(nodes), "note": note}
     state["shots"].append(entry)
     state["log"].append(f"{idx:02d} {state['theme']} {scene}")
     print(json.dumps(entry))
     return entry
 
 
-def hero_has_photo():
-    return any("ImageView" in n["cls"] and (n["box"][3] - n["box"][1]) > 300 for n in dump())
+def on_home(nodes=None):
+    nodes = nodes if nodes is not None else dump()
+    return (any((n["desc"] or "").startswith(", Home") for n in nodes)
+            and any(re.search(r"Good (morning|afternoon|evening)", n["text"] or "") for n in nodes))
 
 
-def hero_with_photo():
-    for _ in range(5):
-        if hero_has_photo():
-            return True
-        n = find(r"Show me something else")
-        if not n:
-            return False
-        tap(n)
-        time.sleep(2.2)
-    return hero_has_photo()
+def type_into(node, value):
+    tap(node)
+    adb("shell", "input", "text", value.replace(" ", "%s"))
+    time.sleep(0.7)
+    back()
+    time.sleep(0.4)
 
 
 def onboard():
-    if not find(r"Step 1 of 4", retries=1):
-        return "already onboarded"
-    nodes = dump()
-    country = next((n for n in nodes if n["text"] == "India"), None)
-    if country:
-        tap(country)
-    fields = [n for n in dump() if "EditText" in n["cls"]]
-    for idx, value in ((0, "Anna"), (1, "Uttar Pradesh")):
-        if idx < len(fields):
-            tap(fields[idx])
-            adb("shell", "input", "text", value)
-            time.sleep(0.6)
-    for label in (r"^(next|continue)", r"^(non-?vegetarian|vegetarian|vegan|eggetarian)$", r"^(next|continue)"):
-        n = find(label)
-        if n:
-            tap(n)
-        time.sleep(0.8)
-    chips = [n for n in dump() if n["text"] and not re.search(r"next|continue|back|skip|step", n["text"], re.I)
-             and n["cy"] > 900]
-    if chips:
-        tap(chips[0])
-    n = find(r"^(next|continue)")
-    if n:
-        tap(n)
-    n = find(r"start|let'?s|done|all set|finish|next|continue")
-    if n:
-        tap(n)
-    time.sleep(5)
-    return "onboarded"
+    """First run is four steps: name and place, diet and consent, household, get started.
+    Drive it by the labels the screen actually shows, and prove Home exists afterwards."""
+    for _ in range(3):
+        if on_home():
+            return True
+        for _ in range(12):
+            nodes = dump()
+            if on_home(nodes):
+                return True
+            consent = next((n for n in nodes if "I consent to CraveCast" in (n["text"] or "")), None)
+            if consent and not state["consent"]:
+                tap(consent)
+                state["consent"] = True
+                time.sleep(0.8)
+                continue
+            fields = [n for n in nodes if "EditText" in n["cls"] and not (n["text"] or "").strip()]
+            if fields and not state["filled0"] and find(r"What should we call you", nodes=nodes, retries=1):
+                for node, value in zip(fields[:3], ("Anna", "Uttar Pradesh", "Lucknow")):
+                    type_into(node, value)
+                state["filled0"] = True
+                continue
+            start = find(r"Get started", nodes=nodes, retries=1)
+            if start:
+                tap(start)
+                time.sleep(6)
+                dismiss_system_dialog()
+                continue
+            nxt = find(r"^Next", nodes=nodes, retries=1)
+            if nxt:
+                tap(nxt)
+                time.sleep(2.5)
+                continue
+            state["diag"].append("onboard: no control found, screen text=" +
+                                 "; ".join((n["text"] or "")[:30] for n in nodes if (n["text"] or "").strip())[:400])
+            scroll_down(400)
+        time.sleep(2)
+    return on_home()
 
 
-def open_hero_recipe():
-    """The hero card has a photo and real ingredients, so it is the reliable recipe to open."""
-    reset_home()
-    if not hero_with_photo():
-        return None
-    nodes = dump()
-    titles = [n for n in nodes if (n["text"] or "").strip() and len(n["text"]) > 6
-              and 600 < n["cy"] < 1100 and not re.search(r"^(Show me|Lunch|Dinner|Breakfast|Main:)", n["text"])]
-    for t in titles[:2]:
-        tap(t)
-        time.sleep(2.5)
-        if find(r"^ing-\d+$", retries=1) or find(r"Ingredients", retries=1):
-            return t["text"]
-        back()
-        time.sleep(1.0)
-    return None
-
-
-def tick_ingredients(count=5):
-    ticked = 0
-    for _ in range(6):
-        rows = [x for x in dump() if re.match(r"^ing-\d+$", x["rid"])]
-        for r in rows:
-            if ticked >= count:
-                break
-            tap(r)
-            ticked += 1
-            time.sleep(0.5)
-        if ticked >= count:
+def add_kitchen_items(names):
+    """The Kitchen screen's own add form: a real user path, and the one control whose labels
+    are fixed, so it cannot silently do nothing."""
+    added = []
+    if not tab("Kitchen"):
+        return added
+    for name in names:
+        n = find(r"^\+ Add item$", retries=2)
+        if not n:
             break
-        swipe_up()
-    clear_overlays()
-    return ticked
+        tap(n)
+        time.sleep(1.2)
+        field = find(r"Ingredient \(e\.g\.", retries=2)
+        if not field:
+            break
+        tap(field)
+        adb("shell", "input", "text", name.replace(" ", "%s"))
+        time.sleep(0.8)
+        back()
+        time.sleep(0.5)
+        save = find(r"^Save$", retries=2)
+        if not save:
+            break
+        tap(save)
+        time.sleep(2.5)
+        added.append(name)
+    count = find(r"^\d+ items?$", retries=2)
+    return {"added": added, "count": count["text"] if count else "unknown"}
 
 
-def prepare_planner():
+def plan_meals(slots=("breakfast", "lunch", "dinner")):
+    """+ Add <slot> opens the dish picker; picking a dish opens the plan sheet, which still needs
+    its Plan button pressed or nothing is saved."""
+    planned = []
     if not tab("Calendar"):
-        return 0
-    planned = 0
-    for slot in ("breakfast", "lunch", "dinner"):
+        return planned
+    for slot in slots:
         n = None
-        for _ in range(5):
-            n = find(r"\+ Add " + slot)
+        for _ in range(4):
+            n = find(r"^\+ Add " + slot + r"$", retries=1)
             if n:
                 break
-            adb("shell", "input", "swipe", "540", "1500", "540", "800", "300")
-            time.sleep(0.8)
+            scroll_down(400)
         if not n:
             continue
         tap(n)
         time.sleep(2.5)
-        rows = [x for x in dump() if (x["desc"] or "").strip() and len(x["desc"]) > 5]
-        if not rows:
+        sheet = find(r"Pick a dish for", retries=2)
+        rows = [x for x in dump() if (x["desc"] or "").strip() and len(x["desc"]) > 5
+                and 900 < x["cy"] < 1600 and not x["desc"].startswith(",")
+                and not re.search(r"close|cancel|search", x["desc"], re.I)]
+        if not sheet or not rows:
+            state["diag"].append(f"plan {slot}: sheet={bool(sheet)} rows={len(rows)}")
             back()
             continue
         tap(rows[0])
         time.sleep(2.5)
-        planned += 1
-    tab("Home")
+        save = find(r"^Plan$", retries=3)
+        if save:
+            tap(save)
+            time.sleep(3.0)
+            planned.append(f"{slot}:{rows[0]['desc']}")
+        else:
+            state["diag"].append(f"plan {slot}: no Plan button after picking {rows[0]['desc']!r}")
+            back()
+        time.sleep(1.0)
     return planned
 
 
-def choose_cuisine_chip():
-    """Scroll the cuisine chip row looking for a cuisine whose dishes are photographed."""
-    for _ in range(8):
-        nodes = dump()
-        chips = [n for n in nodes if (n["text"] or "").strip() and re.search(r"\(\d+\)$", n["text"])
-                 and n["cy"] < 620]
-        for n in chips:
-            if any(n["text"].startswith(c) for c in PHOTO_CUISINES):
-                return n
-        adb("shell", "input", "swipe", "900", "300", "200", "300", "400")
-        time.sleep(0.9)
-    nodes = dump()
-    chips = [n for n in nodes if (n["text"] or "").strip() and re.search(r"\(\d+\)$", n["text"]) and n["cy"] < 620]
-    return chips[0] if chips else None
-
-
 def clear_cuisine():
-    n = find(r"^Browse by cuisine$")
+    """Only the empty state's own clear control; the cuisine chip opens a picker, so tapping it
+    blind would leave a different filter on."""
+    n = find(r"^Clear all filters$", retries=1)
     if n:
         tap(n)
-        time.sleep(1.5)
+        time.sleep(1.8)
+        return "Clear all filters"
+    return None
+
+
+def pick_cuisine():
+    """Apply a cuisine whose dishes are photographed, and prove it by the cards on screen: a
+    cuisine full of emoji image slots is the same reject as no filter at all."""
+    for target in CUISINE_ORDER:
+        for _ in range(6):
+            nodes = dump()
+            chip = next((n for n in nodes if (n["desc"] or n["text"] or "").startswith(target + " (")
+                         and n["cy"] < 700), None)
+            if chip:
+                break
+            adb("shell", "input", "swipe", "950", "430", "150", "430", "300")
+            time.sleep(1.0)
+        else:
+            continue
+        tap(chip)
+        time.sleep(3.0)
+        nodes = dump()
+        bad = big_placeholder(nodes)
+        cards = [n for n in nodes if (n["rid"] or "").startswith("bento-")]
+        state["diag"].append(f"cuisine {target}: cards={len(cards)} placeholders={bad[:3]}")
+        if cards and not bad:
+            return chip["desc"] or chip["text"]
+        clear_cuisine()
+        adb("shell", "input", "swipe", "150", "430", "950", "430", "300")
+        time.sleep(1.0)
+    return None
+
+
+def open_hero_recipe():
+    """The hero card is the biggest bento card on Home; open it by tapping the card itself."""
+    if not tab("Home"):
+        return None
+    time.sleep(2.0)
+    cards = [n for n in dump() if (n["rid"] or "").startswith("bento-")]
+    if not cards:
+        return None
+    hero = max(cards, key=lambda n: (n["box"][2] - n["box"][0]) * (n["box"][3] - n["box"][1]))
+    tap(hero)
+    time.sleep(3.0)
+    if find(r"^Ingredients$", retries=3) or find(r"^ing-\d+$", retries=1):
+        return hero["desc"] or hero["text"]
+    state["diag"].append("hero tap did not open a recipe")
+    return None
 
 
 def scene_home():
-    reset_home()
-    ok = hero_with_photo()
-    time.sleep(1.5)
-    return capture("1-home", "hero photo" if ok else "hero has no photo")
+    tab("Home")
+    time.sleep(2.5)
+    return capture("1-home")
 
 
 def scene_explore():
-    reset_home()
     if not tab("Explore"):
         return capture("2-explore", "Explore tab not found")
     time.sleep(1.5)
-    chip = choose_cuisine_chip()
-    if chip:
-        tap(chip)
-        time.sleep(2.5)
-    swipe_down()
-    time.sleep(1.5)
-    return capture("2-explore", f"cuisine filter: {chip['text'] if chip else 'none'}")
+    clear_cuisine()
+    time.sleep(1.0)
+    cuisine = pick_cuisine()
+    return capture("2-explore", f"cuisine filter: {cuisine or 'none applied'}")
 
 
 def scene_recipe():
     name = open_hero_recipe()
-    time.sleep(2.0)
-    for _ in range(2):
-        swipe_down()
+    if name:
+        scroll_down(500)
     time.sleep(1.0)
     return capture("3-recipe", f"recipe: {name or 'none opened'}")
 
 
 def scene_kitchen():
-    reset_home()
     if not tab("Kitchen"):
         return capture("5-kitchen", "Kitchen tab not found")
     time.sleep(2.0)
-    items = find(r"\d+ items?", retries=1)
-    return capture("5-kitchen", f"kitchen list ({items['text'] if items else 'count unknown'})")
+    count = find(r"^\d+ items?$", retries=1)
+    return capture("5-kitchen", f"inventory: {count['text'] if count else 'unknown'}")
 
 
 def scene_planner():
-    reset_home()
     if not tab("Calendar"):
         return capture("4-planner", "Calendar tab not found")
     time.sleep(2.0)
-    n = find(r"^Week view$", retries=1)
-    if n:
-        tap(n)
-        time.sleep(2.0)
-    return capture("4-planner", "planner")
+    scroll_down(400)
+    return capture("4-planner")
 
 
 def scene_search():
-    reset_home()
     if not tab("Explore"):
         return capture("6-search", "Explore tab not found")
-    clear_cuisine()
-    f = find(r"Search dishes") or next((n for n in dump() if "EditText" in n["cls"]), None)
+    time.sleep(1.5)
+    f = find(r"Search dishes", retries=2) or next((n for n in dump() if "EditText" in n["cls"]), None)
     if not f:
         return capture("6-search", "no search field")
     tap(f)
@@ -353,11 +420,19 @@ def scene_search():
     back()
     time.sleep(2.0)
     nodes = dump()
-    for _ in range(3):
-        if any(len(n["text"] or "") > 6 for n in nodes):
-            break
-        time.sleep(1.5)
+    clear = find(r"^Clear all filters$", nodes=nodes, retries=1)
+    if clear:
+        tap(clear)
+        time.sleep(3.5)
         nodes = dump()
+        if empty_state(nodes):
+            f = find(r"Search dishes", nodes=nodes, retries=1)
+            if f:
+                tap(f)
+                adb("shell", "input", "text", "paneer")
+                time.sleep(3.5)
+                back()
+                time.sleep(2.0)
     return capture("6-search", "search: paneer")
 
 
@@ -365,31 +440,43 @@ def main():
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "results/store")
     out.mkdir(parents=True, exist_ok=True)
     state["dir"] = str(out)
-    adb("shell", "am", "start", "-n", f"{APP}/.MainActivity")
+    adb("shell", "am", "start", "-n", MAIN)
     time.sleep(6)
-    onboard()
+    dismiss_system_dialog()
+    require_app("start")
+    if not onboard():
+        (out / "diag.txt").write_text("\n".join(state["diag"]) + "\n")
+        (out / "logcat.txt").write_text(adb("shell", "logcat", "-d", "-t", "400", timeout=120).stdout)
+        raise SystemExit("onboarding did not reach Home")
     state["theme"] = "light"
     adb("shell", "cmd", "uimode", "night", "no")
     time.sleep(3)
-    hero_with_photo()
-    recipe = open_hero_recipe()
-    ticked = tick_ingredients(5)
-    planned = prepare_planner()
-    print(json.dumps({"prepared": {"recipe": recipe, "ticked": ticked, "planned": planned}}))
+
+    kitchen = add_kitchen_items(["basmati rice", "paneer", "onions", "tomatoes", "ghee"])
+    planned = plan_meals()
+    prepared = {"kitchen": kitchen, "planned": planned}
+    print(json.dumps({"prepared": prepared}))
+    state["diag"].append(f"prepared: {prepared}")
+
     for theme in ("light", "dark"):
         state["theme"] = theme
         adb("shell", "cmd", "uimode", "night", "yes" if theme == "dark" else "no")
-        time.sleep(3)
+        time.sleep(3.5)
         scene_home()
         scene_explore()
         scene_recipe()
         scene_kitchen()
         scene_planner()
         scene_search()
+
     (out / "shots.json").write_text(json.dumps(state["shots"], indent=2))
     (out / "steps.txt").write_text("\n".join(state["log"]) + "\n")
-    bad = [f"{s['theme']}-{s['scene']}" for s in state["shots"] if s["placeholder"] or s["loading"] or s["empty"]]
+    (out / "diag.txt").write_text("\n".join(state["diag"]) + "\n")
+    bad = [f"{s['theme']}-{s['scene']}" for s in state["shots"]
+           if s["placeholder"] or s["loading"] or s["empty"] or s["nodes"] < 5]
     print("shots:", len(state["shots"]), "flagged:", bad)
+    if bad:
+        raise SystemExit("flagged frames: " + ", ".join(bad))
     return 0
 
 
