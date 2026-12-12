@@ -505,6 +505,42 @@ def main():
         return True, "theme switched to dark and back to light"
     corner("C15_theme", c15)
 
+    # C16 - Kitchen remove then Undo: a pantry row leaves on one tap, so the undo bar has to
+    # appear, name the item, and put it back when tapped.
+    def c16():
+        if not tab("Kitchen"):
+            return False, "Kitchen tab not found"
+        scroll_top()
+        if not tap_label(r"\+ Add item", "add item"):
+            return False, "no '+ Add item'"
+        f = find(r"Ingredient")
+        if f:
+            tap(f)
+        adb("shell", "input", "text", "undoitem")
+        time.sleep(0.8)
+        tap_label(r"^(add|save|done)$", "save item")
+        shot("item added")
+        if not find(r"^undoitem", clickable_only=False):
+            return False, "item did not appear in the inventory"
+        if not tap_label(r"^Remove undoitem", "remove item"):
+            return False, "no remove control on the item row"
+        shot("item removed")
+        bar = find(r"pantry-undo-bar", clickable_only=False, retries=3)
+        if not bar:
+            return False, "item removed, no undo bar appeared"
+        if not find(r"^Undo$"):
+            return False, "undo bar shown without an Undo control"
+        shot("undo bar")
+        if not tap_label(r"^Undo$", "undo"):
+            return False, "Undo control not tappable"
+        shot("after undo")
+        back_in = find(r"^undoitem", clickable_only=False, retries=3)
+        clear_overlays()
+        if not back_in:
+            return False, "Undo tapped, item did not come back"
+        return True, "removed on one tap, undo bar named it, Undo restored it"
+    corner("C16_kitchen_undo", c16)
+
     (out / "corners.json").write_text(json.dumps(results["corners"], indent=2))
     (out / "steps.txt").write_text("\n".join(results["log"]) + "\n")
     for c in results["corners"]:
