@@ -522,8 +522,11 @@ def main():
             tap(f)
         adb("shell", "input", "text", "undoitem")
         time.sleep(0.8)
+        back()   # the keyboard sits over the Save row on a small screen
         tap_label(r"^(add|save|done)$", "save item")
         shot("item added")
+        if find(r"^Cancel$"):
+            return False, "the add-item dialog did not close on Save"
         if not find(r"^undoitem", clickable_only=False):
             return False, "item did not appear in the inventory"
         if not tap_label(r"^Remove undoitem", "remove item"):
