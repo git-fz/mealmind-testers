@@ -478,24 +478,28 @@ def scene_home():
 
 
 def clear_search_text():
-    """The search box keeps its query between scenes, so Explore would otherwise be captured
-    as a search result instead of the browse grid."""
-    field = find(r"Search dishes", retries=2)
+    """Only touch the field when it holds a query: tapping an empty field focuses it and leaves a
+    caret in the frame, and the Explore header is fixed so it cannot be scrolled away."""
+    field = next((n for n in dump() if "EditText" in n["cls"]), None)
     if not field:
         return False
-    tap(field)
-    adb("shell", "input", "keyevent", "123")
-    adb("shell", "input", "keyevent", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67")
-    time.sleep(1.0)
-    back()
-    time.sleep(0.8)
-    adb("shell", "input", "keyevent", "111")
-    time.sleep(0.8)
-    # Move focus off the input entirely: a blinking caret in a store frame reads as a live field.
-    chip = find(r"^All meals$", retries=1)
-    if chip:
-        tap(chip)
-    time.sleep(1.2)
+    text = (field["text"] or "").strip()
+    if text and not re.search(r"Search dishes", text, re.I):
+        tap(field)
+        adb("shell", "input", "keyevent", "123")
+        adb("shell", "input", "keyevent", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67")
+        time.sleep(1.0)
+        back()
+        time.sleep(0.8)
+    for _ in range(3):
+        nodes = dump()
+        f = next((n for n in nodes if "EditText" in n["cls"]), None)
+        if not f or not f.get("focused"):
+            return True
+        adb("shell", "input", "keyevent", "111")
+        time.sleep(0.6)
+        back()
+        time.sleep(0.8)
     return True
 
 
@@ -530,18 +534,14 @@ def scene_explore():
     time.sleep(1.5)
     clear_search_text()
     clear_cuisine()
-    # The chip row cannot be shown without a chip cut at the right edge, and the search field
-    # shows a caret whenever it has focus, so the grid is the subject: scroll until both are
-    # out of frame, then prove it from the dump.
-    gone = False
-    for _ in range(4):
-        scroll_down(280)
-        time.sleep(1.0)
-        if not find(r"Search dishes", retries=1):
-            gone = True
-            break
-    return capture("2-explore", "dish grid, chip row and search field out of frame" if gone
-                    else "dish grid (search field still in frame)")
+    chip_row_to_start()
+    time.sleep(1.0)
+    nodes = dump()
+    field = next((n for n in nodes if "EditText" in n["cls"]), None)
+    chips = [(c["desc"] or c["text"]) for c in nodes
+             if re.search(r"\(\d+\)$", (c["desc"] or c["text"] or "")) and 300 < c["cy"] < 700]
+    return capture("2-explore", f"caret={'yes' if field and field.get('focused') else 'no'}; "
+                                f"first chips: {', '.join(chips[:3])}")
 
 
 def scene_recipe():
