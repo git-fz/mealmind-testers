@@ -530,10 +530,18 @@ def scene_explore():
     time.sleep(1.5)
     clear_search_text()
     clear_cuisine()
-    chip_row_to_start()
-    scroll_down(320)
-    time.sleep(1.2)
-    return capture("2-explore", "cuisine chip row from its first chip, no filter applied")
+    # The chip row cannot be shown without a chip cut at the right edge, and the search field
+    # shows a caret whenever it has focus, so the grid is the subject: scroll until both are
+    # out of frame, then prove it from the dump.
+    gone = False
+    for _ in range(4):
+        scroll_down(280)
+        time.sleep(1.0)
+        if not find(r"Search dishes", retries=1):
+            gone = True
+            break
+    return capture("2-explore", "dish grid, chip row and search field out of frame" if gone
+                    else "dish grid (search field still in frame)")
 
 
 def scene_recipe():
