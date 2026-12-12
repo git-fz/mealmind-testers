@@ -398,7 +398,7 @@ def main():
         for _ in range(8):
             nodes = dump()
             texts = [(n.get("text") or "").strip() for n in nodes]
-            titles = [t for t in texts if len(t) > 6 and name.lower() in t.lower() and t.lower() != name.lower()]
+            titles = [t for t in texts if len(t) > 4 and name.lower() in t.lower()]
             if titles:
                 break
             time.sleep(1.5)

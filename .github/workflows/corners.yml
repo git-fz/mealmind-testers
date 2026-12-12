@@ -25,6 +25,9 @@ on:
       theme:
         description: light or dark (the emulator is set with cmd uimode)
         default: light
+      probe_dish:
+        description: Dish name C5c searches for (must be a dish whose photo is NOT in the build)
+        default: Shakshuka
 jobs:
   capture:
     runs-on: ubuntu-latest
@@ -57,6 +60,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           FONT_SCALE: ${{ inputs.font_scale }}
+          PROBE_DISH: ${{ inputs.probe_dish }}
         with:
           api-level: ${{ inputs.api_level }}
           target: google_apis
