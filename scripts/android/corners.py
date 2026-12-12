@@ -518,7 +518,7 @@ def main():
             return None, None
         best = None
         for n in dump():
-            if n["desc"] == "\u2715" and n["clickable"]:
+            if (n["desc"] == "\u2715" or n["text"] == "\u2715") and n["clickable"]:
                 d = abs(n["cy"] - row["cy"])
                 if best is None or d < best[0]:
                     best = (d, n)
