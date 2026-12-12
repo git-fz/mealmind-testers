@@ -530,11 +530,10 @@ def scene_planner():
     if not tab("Calendar"):
         return capture("4-planner", "Calendar tab not found")
     time.sleep(2.0)
-    for _ in range(3):
-        nodes = dump()
-        if not empty_state(nodes):
-            break
-        scroll_down(350)
+    # Every slot is planned before the capture, so the top of the day is the frame: the week
+    # strip, the selected day and Breakfast with its meal. Scrolling cuts a card in half.
+    tab("Calendar")
+    time.sleep(1.5)
     return capture("4-planner")
 
 
