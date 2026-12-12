@@ -353,13 +353,16 @@ def main():
             return False, "no search field on Explore"
         tap(f)
         adb("shell", "input", "text", "biryani")
-        time.sleep(2.5)
-        shot("search biryani")
+        time.sleep(3.0)
+        # Drop the keyboard first, or it covers the results the capture is meant to show.
+        adb("shell", "input", "keyevent", "4")
+        time.sleep(2.0)
         order = []
         for n in dump():
             t = (n.get("text") or "").strip()
             if t and "biryani" in t.lower() and t not in order and len(t) < 60:
                 order.append(t)
+        shot("search biryani")
         adb("shell", "input", "keyevent", "123")
         adb("shell", "input", "keyevent", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67")
         time.sleep(1.0)
