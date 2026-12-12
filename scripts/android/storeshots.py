@@ -146,14 +146,20 @@ def dismiss_system_dialog():
 
 
 def tab(name):
+    """The tab bar is missing on a pushed route (a recipe page), so step back once when it is
+    absent. Never press back while the bar is there: that would leave the app."""
     if not ensure_app():
         return False
-    n = find(r"(^|,\s*)" + name + r"$", retries=2)
-    if not n:
-        return False
-    tap(n)
-    time.sleep(1.4)
-    return True
+    for attempt in range(3):
+        n = find(r"(^|,\s*)" + name + r"$", retries=2)
+        if n:
+            tap(n)
+            time.sleep(1.4)
+            return True
+        if attempt < 2:
+            back()
+            time.sleep(1.2)
+    return False
 
 
 def big_placeholder(nodes):
@@ -346,6 +352,13 @@ def plan_meals(slots=("breakfast", "lunch", "dinner")):
         time.sleep(3.5)
         for attempt in range(3):
             nodes = dump()
+            plan_btn = next((n for n in nodes if (n["desc"] or "") == "Plan"), None)
+            if attempt == 0 or (plan_btn and not (plan_btn["box"][3] > plan_btn["box"][1] > 0
+                                                  and plan_btn["box"][1] < 1750)):
+                adb("shell", "input", "swipe", "540", "1450", "540", "980", "300")
+                time.sleep(1.2)
+                nodes = dump()
+                state["diag"].append(f"plan {slot}: scrolled the sheet to reach Plan")
             alert = [n["text"] for n in nodes if re.search(r"could not plan|nothing was saved", n["text"] or "", re.I)]
             if alert:
                 state["diag"].append(f"plan {slot}: alert={alert}")
@@ -386,36 +399,35 @@ def clear_cuisine():
 
 
 def pick_cuisine():
-    """Apply a cuisine whose visible cards are all photographed. A cuisine full of emoji image
-    slots is the same reject as no filter at all, so score each candidate and keep the first
-    clean one; report the best score if none is clean."""
-    best = (None, 99)
+    """Tap cuisine chips one at a time and keep the first whose visible cards all carry a photo.
+    Tapping a selected chip clears it, so a rejected cuisine is switched back off before the next."""
     adb("shell", "input", "swipe", "150", "430", "950", "430", "300")
     time.sleep(1.0)
-    for target in CUISINE_ORDER:
-        chip = None
-        for _ in range(6):
-            nodes = dump()
-            chip = next((n for n in nodes if (n["desc"] or n["text"] or "").startswith(target + " (")
-                         and n["cy"] < 700), None)
-            if chip:
-                break
+    tried = []
+    for _ in range(4):
+        chips = [n for n in dump() if re.search(r"\(\d+\)$", (n["desc"] or n["text"] or ""))
+                 and 300 < n["cy"] < 700 and (n["desc"] or n["text"]) not in tried]
+        if not chips:
             adb("shell", "input", "swipe", "950", "430", "150", "430", "300")
             time.sleep(1.0)
-        if not chip:
             continue
-        tap(chip)
-        time.sleep(3.0)
-        nodes = dump()
-        bad = big_placeholder(nodes)
-        cards = [n for n in nodes if (n["rid"] or "").startswith("bento-")]
-        state["diag"].append(f"cuisine {target}: cards={len(cards)} placeholders={len(bad)} {bad[:2]}")
-        if cards and not bad:
-            return target
-        if len(bad) < best[1]:
-            best = (target, len(bad))
-    state["diag"].append(f"no clean cuisine; best={best[0]} with {best[1]} placeholders")
-    return best[0] if best[0] else None
+        for chip in chips[:3]:
+            name = chip["desc"] or chip["text"]
+            tried.append(name)
+            tap(chip)
+            time.sleep(3.0)
+            nodes = dump()
+            bad = big_placeholder(nodes)
+            cards = [n for n in nodes if (n["rid"] or "").startswith("bento-")]
+            state["diag"].append(f"cuisine {name}: cards={len(cards)} placeholders={len(bad)} {bad[:2]}")
+            if cards and not bad:
+                return name
+            again = next((n for n in dump() if (n["desc"] or n["text"] or "") == name), None)
+            if again:
+                tap(again)
+                time.sleep(1.5)
+    state["diag"].append(f"no clean cuisine among {tried}")
+    return None
 
 
 def open_hero_recipe():
@@ -456,8 +468,6 @@ def scene_explore():
 def scene_recipe():
     close_sheets()
     name = open_hero_recipe()
-    if name:
-        scroll_down(500)
     time.sleep(1.0)
     return capture("3-recipe", f"recipe: {name or 'none opened'}")
 
