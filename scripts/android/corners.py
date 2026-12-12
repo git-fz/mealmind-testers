@@ -116,27 +116,41 @@ def corner(cid, fn):
 
 
 def onboard():
-    """Finish the four onboarding steps if they are showing."""
-    if not find(r"Step 1 of 4"):
+    """Finish the four onboarding steps if they are showing.
+
+    Step 1 asks for a country, a state and a name; the advance button is labelled
+    "Next ->", not "Continue". Step labels are plain text, so they must be looked up
+    without the clickable filter.
+    """
+    if not find(r"Step 1 of 4", clickable_only=False):
         return "already onboarded"
     nodes = dump()
-    field = next((n for n in nodes if "EditText" in n["cls"]), None)
-    if field:
-        tap(field)
-        adb("shell", "input", "text", "Anna")
-        time.sleep(0.5)
-        shot("name typed")
-    tap_label(r"^continue$|continue", "step1 continue")
-    tap_label(r"^(non-?vegetarian|vegetarian|vegan)$", "diet")
-    tap_label(r"^continue$|continue", "step2 continue")
+    country = next((n for n in nodes if n["text"] in ("India", "United Kingdom", "United States")), None)
+    if country:
+        tap(country)
+        shot("country")
+    for field_label, value in (("State, e.g.", "Uttar Pradesh"), ("Your name", "Anna")):
+        f = next((n for n in nodes if "EditText" in n["cls"] and field_label.lower() in (n["text"] or "").lower()), None)
+        if not f:
+            f = next((n for n in dump() if "EditText" in n["cls"]), None)
+        if f:
+            tap(f)
+            adb("shell", "input", "text", value)
+            time.sleep(0.6)
+            shot(f"{field_label} typed")
+    tap_label(r"^(next|continue)", "step1 next")
+    time.sleep(1.0)
+    tap_label(r"^(non-?vegetarian|vegetarian|vegan|eggetarian)$", "diet")
+    tap_label(r"^(next|continue)", "step2 next")
     nodes = dump()
-    chips = [n for n in nodes if n["clickable"] and n["text"] and not re.search(r"continue|next|back|skip", n["text"], re.I)]
+    chips = [n for n in nodes if n["clickable"] and n["text"]
+             and not re.search(r"next|continue|back|skip|step", n["text"], re.I)]
     if chips:
         tap(chips[0])
         shot("cuisine chip")
-    tap_label(r"^continue$|continue", "step3 continue")
-    tap_label(r"start|let'?s|done|all set|finish|continue", "final")
-    time.sleep(4)
+    tap_label(r"^(next|continue)", "step3 next")
+    tap_label(r"start|let'?s|done|all set|finish|next|continue", "final")
+    time.sleep(5)
     shot("home after onboarding")
     return "onboarded"
 
