@@ -509,12 +509,30 @@ def main():
         return True, "theme switched to dark and back to light"
     corner("C15_theme", c15)
 
-    # C16 - Kitchen remove then Undo: a pantry row leaves on one tap, so the undo bar has to
-    # appear, name the item, and put it back when tapped.
+    # C16 - Kitchen pantry remove: a pantry row leaves on one tap, with no confirm step.
+    # The undo bar was reverted after it failed to prove out on device, so this cell covers
+    # the single-tap remove only. The row's remove control is a bare cross with no label.
+    def row_x(name):
+        row = find(name, clickable_only=False)
+        if not row:
+            return None, None
+        best = None
+        for n in dump():
+            if n["desc"] == "\u2715" and n["clickable"]:
+                d = abs(n["cy"] - row["cy"])
+                if best is None or d < best[0]:
+                    best = (d, n)
+        return row, (best[1] if best and best[0] < 90 else None)
+
     def c16():
         if not tab("Kitchen"):
             return False, "Kitchen tab not found"
         scroll_top()
+        # A probe row left behind by an earlier attempt would confuse this cell.
+        row, x = row_x(r"^undoitem")
+        if row and x:
+            tap(x)
+            time.sleep(0.6)
         if not tap_label(r"\+ Add item", "add item"):
             return False, "no '+ Add item'"
         f = find(r"Ingredient")
@@ -523,22 +541,30 @@ def main():
         adb("shell", "input", "text", "undoitem")
         time.sleep(0.8)
         back()   # the keyboard sits over the Save row on a small screen
-        tap_label(r"^(add|save|done)$", "save item")
+        time.sleep(0.6)
+        # The sheet is still reflowing when the keyboard closes, so one tap can land on
+        # nothing; keep tapping Save while the sheet is up.
+        for _ in range(3):
+            if not find(r"^Cancel$"):
+                break
+            s = find(r"^Save$")
+            if not s:
+                return False, "no Save in the add-item sheet"
+            tap(s)
         shot("item added")
         if find(r"^Cancel$"):
-            return False, "the add-item dialog did not close on Save"
-        if not find(r"^undoitem", clickable_only=False):
+            return False, "the add-item sheet did not close on Save"
+        row, x = row_x(r"^undoitem")
+        if not row:
             return False, "item did not appear in the inventory"
-        if not tap_label(r"^Remove undoitem", "remove item"):
+        if not x:
             return False, "no remove control on the item row"
+        tap(x)                       # one tap, no confirm step
         shot("item removed")
-        # The undo bar was reverted after it failed to prove out on device (light run: the
-        # bar showed, the tap did not bring the item back), so this cell now covers only
-        # what ships: one tap on the row's remove control takes the item out.
         if find(r"^undoitem", clickable_only=False):
             return False, "item still in the inventory after one tap on remove"
         clear_overlays()
-        return True, "one tap on remove took the item out of the inventory (no undo bar: reverted)"
+        return True, "one tap on the row's cross took the item out, no confirm, no undo bar (reverted)"
     corner("C16_kitchen_undo", c16)
 
     (out / "corners.json").write_text(json.dumps(results["corners"], indent=2))
