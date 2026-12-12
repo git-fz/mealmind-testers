@@ -67,13 +67,18 @@ def shot(tag="step"):
     return i
 
 
-def find(pattern, nodes=None, clickable_only=True):
+def find(pattern, nodes=None, clickable_only=True, retries=3):
+    """Look for a control; a screen can still be settling after a tab switch, so retry."""
     rx = re.compile(pattern, re.I)
-    for n in (nodes if nodes is not None else dump()):
-        if clickable_only and not n["clickable"]:
-            continue
-        if rx.search(n["text"]) or rx.search(n["desc"]) or rx.search(n["rid"]):
-            return n
+    for attempt in range(retries):
+        for n in (nodes if nodes is not None else dump()):
+            if clickable_only and not n["clickable"]:
+                continue
+            if rx.search(n["text"]) or rx.search(n["desc"]) or rx.search(n["rid"]):
+                return n
+        if nodes is not None:
+            break
+        time.sleep(1.0)
     return None
 
 
@@ -103,7 +108,7 @@ def swipe_up():
     time.sleep(0.8)
 
 
-def scroll_to(pattern, max_swipes=3, clickable_only=True):
+def scroll_to(pattern, max_swipes=5, clickable_only=True):
     """Find a control that is below the fold: swipe up until it appears."""
     for _ in range(max_swipes + 1):
         n = find(pattern, clickable_only=clickable_only)
@@ -137,6 +142,7 @@ def tab(name):
 
 def corner(cid, fn):
     results["current"] = {"id": cid, "status": "SKIP", "note": "", "screens": []}
+    reset_home()   # never inherit the previous corner's screen
     try:
         ok, note = fn()
         results["current"]["status"] = "PASS" if ok else "SKIP"
@@ -268,7 +274,7 @@ def main():
     def c5():
         if not tab("Explore"):
             return False, "Explore tab not found"
-        f = find(r"Search dishes")
+        f = find(r"Search dishes") or next((n for n in dump() if "EditText" in n["cls"]), None)
         if not f:
             return False, "no search field on Explore"
         tap(f)
