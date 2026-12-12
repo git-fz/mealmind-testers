@@ -177,13 +177,27 @@ def fill_credentials(email, password, confirm_age):
     fields = [n for n in dump() if "EditText" in n["cls"]]
     if len(fields) < 2:
         return False
+    # The keyboard shifts the layout, so re-read the fields before every tap: a stale box
+    # sent the password into the email field once already.
     tap(fields[0])
+    adb("shell", "input", "keyevent", "123")
+    adb("shell", "input", "keyevent", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67", "67")
     adb("shell", "input", "text", email)
-    time.sleep(0.6)
+    time.sleep(0.8)
+    back()
+    time.sleep(0.5)
+    fields = [n for n in dump() if "EditText" in n["cls"]]
+    if len(fields) < 2:
+        return False
     tap(fields[1])
+    time.sleep(0.5)
     adb("shell", "input", "text", password)
-    time.sleep(0.6)
+    time.sleep(0.8)
     back()  # keyboard away
+    time.sleep(0.5)
+    filled = [(n["text"] or "") for n in dump() if "EditText" in n["cls"]]
+    if len(filled) >= 1 and "@" not in (filled[0] or ""):
+        return False
     if confirm_age:
         n = find(r"13 years or older")
         if n:
