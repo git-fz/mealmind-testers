@@ -2,7 +2,6 @@
 # One build, one emulator, two window sizes: the short 1080x1920 phone where the row used to be
 # cut off, then a tall 1080x2400 one. Records the reported bounds of each primary action, so the
 # proof is a number next to a picture. Emulator evidence, not hardware evidence.
-# Emulator evidence, not hardware evidence: say so wherever it is quoted.
 name: Sheet fit (emulator, short and tall screens)
 permissions:
   contents: read
