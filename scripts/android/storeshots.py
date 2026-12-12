@@ -200,6 +200,17 @@ def close_sheets():
     return not modal_open()
 
 
+def debug_shot(tag):
+    """Keep a picture of a screen that blocked the run, so the cause is visible, not inferred."""
+    d = Path(state["dir"])
+    path = d / f"debug-{tag}.png"
+    with open(path, "wb") as fh:
+        subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=fh, timeout=60)
+    (d / f"debug-{tag}.xml").write_text(adb("shell", "cat", "/sdcard/w.xml").stdout)
+    state["diag"].append(f"debug shot {path.name}")
+    return path.name
+
+
 def capture(scene, note=""):
     state["n"] += 1
     idx = state["n"]
@@ -353,6 +364,8 @@ def plan_meals(slots=("breakfast", "lunch", "dinner")):
             if not modal_open():
                 break
             state["diag"].append(f"plan {slot}: sheet still open after Plan attempt {attempt + 1}")
+            if attempt == 2:
+                debug_shot(f"plan-{slot}")
         if modal_open():
             close_sheets()
         else:
