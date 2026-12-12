@@ -1,0 +1,25 @@
+name: Model check
+on:
+  workflow_dispatch:
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: List Gemini models the key can call
+        env:
+          KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          curl -sf "https://generativelanguage.googleapis.com/v1beta/models?key=$KEY&pageSize=200" -o models.json
+          python3 - <<'PY'
+          import json
+          d=json.load(open('models.json'))
+          rows=[]
+          for m in d.get('models',[]):
+              if 'generateContent' in m.get('supportedGenerationMethods',[]):
+                  rows.append((m['name'].split('/')[-1], m.get('displayName','')))
+          print("count:", len(rows))
+          for n,dn in sorted(rows):
+              print(n, "|", dn)
+          PY
