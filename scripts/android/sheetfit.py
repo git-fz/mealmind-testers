@@ -29,12 +29,15 @@ def shot(name):
 
 
 def label_bounds(label, nodes):
-    for n in nodes:
-        if (n["desc"] or "") == label or (n["text"] or "") == label:
-            x1, y1, x2, y2 = n["box"]
-            return {"label": label, "box": [x1, y1, x2, y2],
-                    "height_px": max(0, y2 - y1), "on_screen": y2 > y1 and y1 < 2400 and y2 <= 2400}
-    return {"label": label, "box": None, "height_px": 0, "on_screen": False}
+    """The bottom-most match is the pinned action row: a header close control carries the same
+    label, and measuring that one would prove nothing."""
+    hits = [n for n in nodes if (n["desc"] or "") == label or (n["text"] or "") == label]
+    if not hits:
+        return {"label": label, "box": None, "height_px": 0, "on_screen": False}
+    n = max(hits, key=lambda x: x["box"][1])
+    x1, y1, x2, y2 = n["box"]
+    return {"label": label, "box": [x1, y1, x2, y2], "height_px": max(0, y2 - y1),
+            "on_screen": y2 > y1 and y1 < 2400 and y2 <= 2400, "matches": len(hits)}
 
 
 def set_size(size):
@@ -84,6 +87,11 @@ def open_reminder_sheet():
     S.tab("Calendar")
     time.sleep(2.5)
     rem = S.find(r"^Reminder$", retries=3)
+    for _ in range(3):
+        if rem:
+            break
+        S.scroll_down(400)
+        rem = S.find(r"^Reminder$", retries=2)
     if not rem:
         return False
     S.tap(rem)
