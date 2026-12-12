@@ -103,6 +103,15 @@ def scroll_up(px=600):
     time.sleep(0.9)
 
 
+def scroll_to_top(times=3):
+    """Swipe down inside the content to return to the top of a list. Safe once the app is
+    focused: the gesture starts mid-screen, well below the status bar."""
+    ensure_app()
+    for _ in range(times):
+        adb("shell", "input", "swipe", "540", "700", "540", "1500", "300")
+        time.sleep(0.7)
+
+
 def collapse_shade():
     adb("shell", "cmd", "statusbar", "collapse")
 
@@ -423,14 +432,18 @@ def pick_cuisine():
             name = chip["desc"] or chip["text"]
             tried.append(name)
             tap(chip)
-            time.sleep(3.0)
-            nodes = dump()
-            bad = big_placeholder(nodes)
-            # Dish cards are counted by their meta line ("40 min · Punjab"): the card's own
-            # resource id is not always present in a dump, and an empty grid has none.
-            cards = [n for n in nodes if re.search(r"\d+\s*min\s*·", n["text"] or "")]
+            cards, bad = [], []
+            for _ in range(4):
+                time.sleep(2.0)
+                nodes = dump()
+                bad = big_placeholder(nodes)
+                # Dish cards are counted by their meta line ("40 min · Punjab"): the card's own
+                # resource id is not always present in a dump, and an empty grid has none.
+                cards = [n for n in nodes if re.search(r"\d+\s*min\s*·", n["text"] or "")]
+                if len(cards) >= 2 or bad:
+                    break
             state["diag"].append(f"cuisine {name}: cards={len(cards)} placeholders={len(bad)} {bad[:2]}")
-            if cards and not bad:
+            if len(cards) >= 1 and not bad:
                 return name
             again = next((n for n in dump() if (n["desc"] or n["text"] or "") == name), None)
             if again:
@@ -534,6 +547,7 @@ def scene_planner():
     # strip, the selected day and Breakfast with its meal. Scrolling cuts a card in half.
     tab("Calendar")
     time.sleep(1.5)
+    scroll_to_top(3)
     return capture("4-planner")
 
 
