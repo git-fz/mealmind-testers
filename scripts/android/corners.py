@@ -532,23 +532,13 @@ def main():
         if not tap_label(r"^Remove undoitem", "remove item"):
             return False, "no remove control on the item row"
         shot("item removed")
-        bar = find(r"pantry-undo-bar", clickable_only=False, retries=3)
-        if not bar:
-            return False, "item removed, no undo bar appeared"
-        undo = find(r"^Undo$")
-        if not undo:
-            return False, "undo bar shown without an Undo control"
-        shot("undo bar")
-        # The bar only lives a few seconds, so tap the control we already hold rather than
-        # spending another dump looking for it again.
-        adb("shell", "input", "tap", str(undo["cx"]), str(undo["cy"]))
-        time.sleep(1.4)
-        shot("after undo")
-        back_in = find(r"^undoitem", clickable_only=False, retries=3)
+        # The undo bar was reverted after it failed to prove out on device (light run: the
+        # bar showed, the tap did not bring the item back), so this cell now covers only
+        # what ships: one tap on the row's remove control takes the item out.
+        if find(r"^undoitem", clickable_only=False):
+            return False, "item still in the inventory after one tap on remove"
         clear_overlays()
-        if not back_in:
-            return False, "Undo tapped, item did not come back"
-        return True, "removed on one tap, undo bar named it, Undo restored it"
+        return True, "one tap on remove took the item out of the inventory (no undo bar: reverted)"
     corner("C16_kitchen_undo", c16)
 
     (out / "corners.json").write_text(json.dumps(results["corners"], indent=2))
