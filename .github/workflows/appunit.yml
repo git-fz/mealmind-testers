@@ -1,0 +1,44 @@
+# Runs the app's own unit suite (typecheck + jest) from the public harness repo, because the
+# private app repo's Actions are blocked by an account billing limit: every job there fails
+# before its first step. This workflow uses this repo's free minutes and checks the app out
+# read-only with the same deploy key the device workflows use.
+name: App unit suite (from the harness repo)
+permissions:
+  contents: read
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Full commit SHA of the app repo to test
+        required: true
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: git-fz/mealmind
+          ssh-key: ${{ secrets.SOURCE_REPO_DEPLOY_KEY }}
+          ref: ${{ inputs.ref }}
+          path: app
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Install
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        working-directory: app
+        run: |
+          set -o pipefail
+          npx tsc --noEmit 2>&1 | tail -30
+      - name: Unit tests
+        working-directory: app
+        run: |
+          set -o pipefail
+          npx jest --ci 2>&1 | tail -40
+      - name: Summary
+        if: always()
+        working-directory: app
+        run: echo "app commit ${{ inputs.ref }}"
