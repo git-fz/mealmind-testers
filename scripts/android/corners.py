@@ -48,6 +48,7 @@ def dump():
         x1, y1, x2, y2 = (int(v) for v in b.groups())
         nodes.append({"text": attr("text"), "desc": attr("content-desc"), "rid": attr("resource-id"),
                       "cls": attr("class"), "clickable": attr("clickable") == "true",
+                      "focused": attr("focused") == "true",
                       "cx": (x1 + x2) // 2, "cy": (y1 + y2) // 2, "box": (x1, y1, x2, y2)})
     return nodes
 
@@ -127,12 +128,34 @@ def tap_scrolled(pattern, what=None, clickable_only=True):
     return True
 
 
-def reset_home():
-    """Get back to a plain Home: dismiss whatever is open, then tap the Home tab."""
+def clear_overlays():
+    """Close whatever is covering the tab bar: an open dialog, then the keyboard.
+
+    An add-item dialog or an open keyboard sits over the tab row, so a tab tap lands on
+    the overlay and every corner after it silently loses its starting screen.
+    """
+    for _ in range(2):
+        n = find(r"^(cancel)$", retries=1)
+        if not n:
+            break
+        tap(n)
+        time.sleep(0.5)
     for _ in range(3):
-        if find(r"^bento-"):
+        nodes = dump()
+        if any("EditText" in x["cls"] and x.get("focused") for x in nodes):
+            back()
+        else:
+            break
+
+
+def reset_home():
+    """Get back to a plain Home: dismiss overlays, re-acquire the tab bar, then tap Home."""
+    clear_overlays()
+    for _ in range(4):
+        if find(r",?\s*Home$", retries=1):
             break
         back()
+        clear_overlays()
     tab("Home")
 
 
@@ -195,6 +218,17 @@ def onboard():
 def hero_id():
     n = find(r"^bento-", clickable_only=True)
     return n["rid"] if n else ""
+
+
+def open_recipe():
+    """Open a dish from the Home hero. The bento tile is a full-bleed Pressable behind its
+    corner buttons, so a tap on the tile centre opens the recipe screen."""
+    reset_home()
+    n = find(r"^bento-")
+    if not n:
+        return False
+    tap(n)
+    return bool(find(r"^Ingredients$", clickable_only=False, retries=4))
 
 
 def main():
@@ -281,7 +315,14 @@ def main():
         adb("shell", "input", "text", "zzzqqq")
         time.sleep(1.2)
         shot("search zzzqqq")
-        return True, "search field accepted text, empty-state frame captured"
+        # Clear the field before leaving: a leftover filter makes every later Explore corner
+        # see an empty grid and report a false red.
+        adb("shell", "input", "keyevent", "123")
+        adb("shell", "input", "keyevent", "67", "67", "67", "67", "67", "67", "67", "67")
+        time.sleep(1.0)
+        back()
+        shot("search cleared")
+        return True, "search field accepted text, empty-state captured, field cleared"
     corner("C5_search_empty", c5)
 
     # C6 - meal chips
@@ -313,40 +354,44 @@ def main():
 
     # C8 - See all
     def c8():
+        if not tab("Explore"):
+            return False, "Explore tab not found"
         if not tap_scrolled(r"See all \d+", "see all"):
             return False, "no 'See all N' action"
+        shot("see all opened")
         back()
+        shot("see all returned")
         return True, "See all opened and back returned"
     corner("C8_see_all", c8)
 
     # C9 - recipe: open, servings stepper
     def c9():
-        reset_home()
-        tab("Explore")
-        n = find(r"^bento-")
-        if not n:
-            return False, "no dish tile on Explore"
-        tap(n)
+        if not open_recipe():
+            return False, "could not open a recipe from the Home hero"
         shot("recipe opened")
-        plus = scroll_to(r"^\+$") or find(r"\+.*serving|serving.*\+")
-        minus = scroll_to(r"^[-−]$")
+        if not scroll_to(r"^Servings:?\s*$", clickable_only=False):
+            return False, "recipe opened, no Servings row found"
+        plus = find(r"^\+$")
         if not plus:
-            return False, "recipe opened, no servings + control found"
+            return False, "Servings row present, no + control"
         tap(plus)
         shot("servings +")
+        minus = find(r"^[-−]$")
         if minus:
             tap(minus)
             shot("servings -")
-        return True, "servings stepper stepped up" + (" and down" if minus else " (no - control found)")
+        return True, "servings stepped up" + (" and down" if minus else " (no - control found)")
     corner("C9_servings", c9)
 
     # C10 - cooking mode from the recipe
     def c10():
-        if not tap_label(r"start cooking|cooking mode|^cook$|step by step", "cooking mode"):
-            back()
-            return False, "no cooking-mode control on the recipe"
+        if not open_recipe():
+            return False, "could not open a recipe from the Home hero"
+        if not tap_scrolled(r"Start cooking mode", "cooking mode"):
+            return False, "no 'Start cooking mode' control on the recipe"
         shot("cooking mode")
-        back()
+        if not tap_label(r"Exit cooking mode", "exit cooking mode"):
+            back()
         shot("cooking mode exited")
         return True, "cooking mode opened and exited"
     corner("C10_cooking_mode", c10)
@@ -370,7 +415,10 @@ def main():
             return False, "item did not appear in the list"
         tap(n)
         shot("item ticked")
-        tap(n)
+        n2 = find(r"^milk", clickable_only=False)   # re-find: the row moves after the first tap
+        if not n2:
+            return False, "item row disappeared after the first tap"
+        tap(n2)
         shot("item unticked")
         dlg = find(r"remove|keep", clickable_only=False)
         if dlg:
@@ -378,19 +426,25 @@ def main():
             if keep:
                 tap(keep)
             shot("dialog dismissed")
+            clear_overlays()
             return True, "tick/untick with a dialog, both buttons on screen"
-        return False, "untick produced no dialog"
+        clear_overlays()
+        return False, "tick and untick both ran, no dialog on untick"
     corner("C11_kitchen_tick", c11)
 
     # C12 - Calendar week/month
     def c12():
+        # The calendar opens on month view, so the toggle reads "Week view" first and
+        # "Month view" once you are in week view.
         if not tab("Calendar"):
             return False, "Calendar tab not found"
-        if not tap_label(r"Month view", "month view"):
-            return False, "no 'Month view' control"
-        if not (tap_label(r"^Week$", "week view") or tap_label(r"Week ›|Week >", "week view")):
-            return False, "could not switch back to week view"
-        return True, "week -> month -> week"
+        if not tap_label(r"^Week view$", "week view"):
+            return False, "no 'Week view' control"
+        shot("week view")
+        if not tap_label(r"^Month view$", "month view"):
+            return False, "no 'Month view' control in week view"
+        shot("month view")
+        return True, "month -> week -> month"
     corner("C12_calendar_views", c12)
 
     # C13 - Profile: preferences, sign-in screen, legal pages
@@ -407,21 +461,26 @@ def main():
     corner("C13_profile_signin", c13)
 
     def c14():
+        # The row's label is plain text; the clickable parent carries "Legal documents" in its
+        # description, so the clickable lookup has to match that, not the visible label.
         tab("Profile")
-        if not tap_scrolled(r"Legal & Privacy", "legal"):
+        if not tap_scrolled(r"Legal documents", "legal"):
             return False, "no Legal & Privacy row"
         shot("legal hub")
-        for page in ("Privacy Policy", "Terms", "Data Safety", "Sensitive Dietary"):
+        visited = 0
+        for page in ("Privacy Policy", "Terms", "Data Safety", "Sensitive Dietary", "Disclaimers"):
             if tap_label(page, page, tries=1):
+                visited += 1
                 back()
         shot("legal pages done")
-        return True, "legal hub opened and its pages visited"
+        return True, f"legal hub opened, {visited} pages visited"
     corner("C14_legal", c14)
 
     # C15 - theme switch
     def c15():
         tab("Profile")
-        if not tap_scrolled(r"^Dark$", "dark"):
+        if not (tap_scrolled(r"^Dark$", "dark")
+                or tap_scrolled(r"^Dark$", "dark", clickable_only=False)):
             return False, "no Dark option in Profile"
         tab("Home")
         shot("home dark")
